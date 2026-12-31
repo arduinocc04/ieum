@@ -24,7 +24,7 @@ class LatexConverter:
         for file in files:
             if file.suffix == ".tex":
                 polisher.open(str(file.absolute()))
-                polisher.polish_oblivoir() # TODO change it for non-oblivoir
+                polisher.polish()
                 polisher.close()
 
         LatexConverter.convert_file(str(Path(dirpath).joinpath(maintex)))

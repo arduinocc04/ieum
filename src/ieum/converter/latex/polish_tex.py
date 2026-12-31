@@ -76,6 +76,18 @@ class Parser:
         return [x[3][0] for x in packages]
 
     @staticmethod
+    def has_package(filename:str, texfile:list[str], package_name:str) -> bool:
+        packages = Parser.find_tex_cmds(filename, texfile, "usepackage")
+
+        for _, _, _, args, _ in packages:
+            for arg in args:
+                names = [name.strip() for name in arg.split(",")]
+                if package_name in names:
+                    return True
+
+        return False
+
+    @staticmethod
     def find_environments(filename:str, texfile:list[str], ename:str) -> list[tuple[int, int]]:
         """
         TODO Refactor
@@ -176,7 +188,7 @@ class Polisher(Rewriter):
 
     def polish_oblivoir(self) -> None:
         _, dc_line, _, dc_args, _ = Parser.find_documentclass(self._filename, self._tex_file)
-        if not dc_args or dc_args[0] != "oblivoir":
+        if not dc_args or dc_args[0].strip() != "oblivoir":
             self.remove_comments()
             return
 
@@ -198,7 +210,30 @@ class Polisher(Rewriter):
   \overset{#2}{\underset{#1}{\longrightarrow}}%
 }"""
 
-        self.append_lines_at(am_line + 1, self.str_to_lines(CMDS))
+        if am_line:
+            self.append_lines_at(am_line + 1, self.str_to_lines(CMDS))
+
+    def polish_non_oblivoir(self) -> None:
+        self.remove_comments()
+        _, dc_line, _, dc_args, _ = Parser.find_documentclass(
+            self._filename, self._tex_file
+        )
+        if not dc_args or dc_args[0].strip() == "oblivoir":
+            return
+
+        if not Parser.has_package(self._filename, self._tex_file, "lwarp"):
+            self.append_lines_at(dc_line + 1, ["\\usepackage[mathjax]{lwarp}\n"])
+
+    def polish(self) -> None:
+        _, _, _, dc_args, _ = Parser.find_documentclass(
+            self._filename, self._tex_file
+        )
+        if not dc_args:
+            self.remove_comments()
+        elif dc_args[0].strip() == "oblivoir":
+            self.polish_oblivoir()
+        else:
+            self.polish_non_oblivoir()
 
     def close(self) -> None:
         super().close()
@@ -209,5 +244,5 @@ if __name__ == "__main__":
     filename = sys.argv[1]
     A = Polisher()
     A.open(filename)
-    A.polish_oblivoir()
+    A.polish()
     A.close()

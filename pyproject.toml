@@ -8,6 +8,8 @@ version = "0.1.0"
 requires-python = ">=3.9"
 dependencies = [
     "PyYAML>=6.0",
+    "markdown-it-py>=2.0",
+    "mdit-py-plugins>=0.3",
 ]
 
 [tool.setuptools.packages.find]
