@@ -1,22 +1,22 @@
-# Way to put metadata
+# Rules
 
-A blog post stores its authored metadata inside its source file as YAML.
-Markdown and LaTeX use different delimiters, but share the exact same schema,
-validation rules, and normalized metadata object.
+## Source files
 
-For now, metadata comes only from the source file (no sidecar metadata file).
-Read source files as UTF-8.
+- Store metadata inside the source file; do not use sidecar metadata files.
+- Write source files as UTF-8.
+- Write `title` and `description` as plain text. Do not include Markdown, LaTeX, or HTML in them.
+- Do not repeat the post title at the start of the body (`# Title` in Markdown or `\maketitle` in an HTML LaTeX post). The site template renders the title header from `title`.
+- Use only the metadata fields listed below. Unknown fields are ignored with a warning.
+- Do not add `date`, `updated`, or `slug` fields.
 
-## Schema
+## Metadata
 
-| Field | Required | Type | Default / normalization |
-| --- | --- | --- | --- |
-| `title` | Yes | String | Must not be empty or whitespace-only. |
-| `lang` | Yes | String | BCP 47 language tag, such as `ko`, `en`, or `en-US`. Must not be empty. Lowercase the primary language subtag. There is no site-default fallback. |
-| `description` | No | String | Defaults to `""`. |
-| `tags` | No | List of strings | Defaults to `[]`. Trim whitespace around each tag, discard empty strings, and remove duplicates while preserving first-seen order. |
-
-Example YAML value shared by both formats:
+| Field | Required | Type | Default | Rules |
+| --- | --- | --- | --- | --- |
+| `title` | Yes | String | — | Non-empty. |
+| `lang` | Yes | String | — | Non-empty BCP 47 tag, such as `ko`, `en`, or `en-US`. Lowercase the primary subtag. No site-default fallback. |
+| `description` | No | String | `""` | Optional summary. |
+| `tags` | No | List of strings | `[]` | Trim each tag, discard empty tags, and remove duplicates preserving first-seen order. |
 
 ```yaml
 title: "이음으로 블로그 쓰기"
@@ -25,30 +25,7 @@ tags: [blog, latex]
 lang: ko
 ```
 
-### Common validation and handling rules
-
-- Parse YAML with `yaml.safe_load` (or `yaml.SafeLoader`), never unsafe `yaml.load`.
-- The parsed YAML must be a mapping (`dict`).
-- Missing required fields, empty required strings, or wrong field types are build
-  errors. Error messages must include the source file path and the field name.
-  Non-string items inside `tags` are also errors.
-- `lang` is checked with a lightweight BCP 47 shape check such as
-  `^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$`; do not write a full BCP 47 parser.
-  For example, `KO` normalizes to `ko` and `en-US` stays `en-US`.
-- Unknown top-level keys produce a warning containing the file path and key name,
-  not a build failure. This catches typos such as `tag` instead of `tags`.
-- `title` and `description` are plain Unicode text. Do not interpret Markdown,
-  LaTeX, or raw HTML inside them, and HTML-escape them when rendering HTML or feeds.
-- `lang` in metadata is consumed by the site layer (for example `<html lang="ko">`,
-  feeds, and language-specific styling). It does not automatically change LaTeX
-  packages or `documentclass` options during compilation.
-- The HTML template owns the visible post header (`<h1>`, metadata, etc.). Authors
-  should not repeat the post title at the start of the body (`# Title` in Markdown
-  or `\maketitle` in an HTML-bound LaTeX post).
-
-## Markdown
-
-Metadata uses YAML front matter delimited by `---` lines:
+### Markdown metadata
 
 ```markdown
 ---
@@ -61,24 +38,12 @@ lang: ko
 본문은 여기부터 시작합니다.
 ```
 
-Rules:
+- The first line of the file must be exactly `---`.
+- Close the block with the next line that is exactly `---`.
+- A complete metadata block is required.
+- Everything after the closing `---` is the post body.
 
-- The opening delimiter must be the first line of the file and must be exactly
-  `---` (ignoring the line ending).
-- The closing delimiter is the next line that is exactly `---` (ignoring the
-  line ending).
-- Blog posts must have a complete front matter block. A missing or unclosed block
-  is a build error.
-- Remove the delimiters and front matter before rendering. Pass only the body
-  after the closing delimiter to MarkdownIt, so `---` is not rendered as `<hr>`
-  or a setext heading.
-- Converted output from `MdConverter` is the rendered body; page-level HTML
-  (`<html lang>`, `<head>`, `<title>`, and the post header) is added by the site
-  template using the normalized metadata.
-
-## LaTeX
-
-Metadata is YAML inside `%` line comments, wrapped in explicit markers:
+### LaTeX metadata
 
 ```latex
 % ieum:metadata
@@ -95,59 +60,55 @@ Metadata is YAML inside `%` line comments, wrapped in explicit markers:
 \end{document}
 ```
 
-Rules:
+- Place the block before `\documentclass` in the main `.tex` file.
+- Use the exact marker lines `% ieum:metadata` and `% ieum:end`.
+- A main file must contain exactly one complete metadata block.
+- Every line between the markers must start with `%` after optional leading whitespace.
+- Do not put metadata in included subfiles (`\input` or `\include`).
+- Do not use `\begin{comment}` for metadata.
+- `lang` is site metadata only; configure LaTeX language and packages in the `.tex` file.
 
-- The block must appear before `\documentclass` in the main post `.tex` file.
-- A main post file must contain exactly one complete block. A missing block,
-  more than one block, or an unclosed block is a build error.
-- Included subfiles (for example files pulled in with `\input` or `\include`)
-  do not carry their own post metadata; metadata belongs to the main file only.
-- A marker line matches when `line.strip()` equals `% ieum:metadata` (opening) or
-  `% ieum:end` (closing).
-- Every line between the markers must be a `%` comment line (optional leading
-  whitespace, then `%`). Anything else inside the block is a build error.
-- To extract the YAML text from a metadata line, remove leading whitespace, then
-  remove `%`, then remove **at most one** following ASCII space (` `). Keep all
-  remaining characters unchanged so YAML indentation is preserved. Blank comment
-  lines such as `%` become empty lines.
-- Keep the `%` metadata lines in the `.tex` file passed to LaTeX and `lwarp`.
-  They are valid TeX comments, invisible in the output, and keeping them preserves
-  line numbers for compiler diagnostics.
-- Do **not** use `\begin{comment} ... \end{comment}` for metadata:
-  `Polisher.remove_comments()` deletes `comment` environments during polishing.
+## Content layout
 
-## Derived metadata (not written in source files)
+- Source directories may be nested arbitrarily; output URLs mirror the source directory layout.
+- Every `.md` file is a page and outputs `<relative-dir>/<filename-stem>/index.html`.
+- A directory containing `main.tex` outputs `<relative-dir>/index.html`.
+- If `main.tex` is absent and there is exactly one `.tex` file, that file is the main file and outputs `<relative-dir>/<filename-stem>/index.html`.
+- Multiple `.tex` files without `main.tex` are treated as fragments and are not rendered as pages.
+- Markdown files and `main.tex` may coexist in a directory.
+- Images are copied preserving their source-relative paths. Images beside a filename-based page are also copied beside its `index.html`.
+- Do not create posts whose generated `index.html` paths collide.
 
-These values are computed by the site builder, not authored in front matter or
-the LaTeX metadata block:
+## Site structure
 
-| Derived value | Source |
-| --- | --- |
-| `slug` | Filename stem of the main post file (`Path(path).stem`). Renaming the file changes the slug/URL unless redirects are added later. URL-encode path segments when building URLs. |
-| `published_at` | Earliest Git commit in the file's history, using author date `%aI` and `--follow`. |
-| `updated_at` | Latest Git commit touching the file, using author date `%aI` and `--follow`. |
+Place the structure configuration at `config/structure.yaml`, relative to the project root.
 
-Git date rules:
+```yaml
+version: 1
 
-- Use `%aI` (author date, strict ISO 8601 with timezone offset), not `%cI`.
-  Rebase, cherry-pick, and amend rewrite committer dates and would make old posts
-  appear newly updated.
-- Use `--follow` so history is tracked across file renames. For example, the
-  latest update is given by
-  `git log -1 --follow --format=%aI -- <path>`.
-- Prefer batching `git log` over the content directory rather than spawning one
-  `git` process per post once performance matters.
-- Git's first-commit date is only a proxy for publication time: if drafts are
-  committed long before publishing, `published_at` will predate publication.
-- Never silently fall back to filesystem mtime or the current build time. File
-  mtimes change on checkout, and build-time fallbacks make every rebuild look
-  like a new post to readers and feeds. If a file has no Git history (for example,
-  an uncommitted new file or an exported archive without `.git`), emit a warning
-  and handle the missing date explicitly; a build-time fallback is allowed only
-  for local draft preview, never for published output.
-- Shallow clones lose early history. CI builds that compute `published_at` from
-  Git must fetch full history (for GitHub Actions, `fetch-depth: 0`).
+default_type: page
 
-Source-level `date` / `updated` fields are intentionally not part of the schema
-for now. If an explicit publication-date override is added later, its precedence
-must be: explicit metadata `date` > Git-derived `published_at`.
+sections:
+  about:
+    type: page
+  blog:
+    type: article
+  projects:
+    type: project
+```
+
+- `version` must be `1`.
+- `default_type` is optional and defaults to `page`. It applies to root-level posts and top-level directories not listed under `sections`.
+- `sections` maps top-level source directory names to a page `type`.
+- Nested subdirectories inherit the type of their top-level section and may be added freely.
+- Built-in types:
+  - `article`: writing page, used for blog posts.
+  - `project`: project page.
+  - `page`: generic page, used for about or other fixed pages.
+- Section names are arbitrary; `type` must be one of the built-in types above.
+- An unknown or missing `type` is an error.
+
+## Derived values
+
+- `published_at` and `updated_at` come from Git history. Commit a post when it should be published, and commit changes when updating it.
+- Page URLs come from source directory and file names. Renaming changes the URL.
