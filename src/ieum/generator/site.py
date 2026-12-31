@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any, Literal, Optional, Union
 from urllib.parse import quote
 
+from markupsafe import Markup
+
 from ieum.converter.latex import polish_tex
 from ieum.generator.references import (
     Reference,
@@ -25,6 +27,11 @@ from ieum.generator.references import (
     tokenize_relative_urls,
 )
 from ieum.generator.sections import SectionIndex, build_section_index
+from ieum.generator.templates import (
+    TemplateManager,
+    TemplateRenderError,
+    find_template_dir,
+)
 from ieum.generator.i18n import (
     I18nConfig,
     find_i18n_config,
@@ -398,6 +405,53 @@ def _render_page(
         "</body>\n"
         "</html>\n"
     )
+
+
+def _section_from_logical_id(logical_id: str) -> str:
+    if not logical_id:
+        return ""
+    return logical_id.split("/", 1)[0]
+
+
+def _render_final_page(
+    metadata: PostMetadata,
+    content_html: str,
+    inlinks_html: str,
+    *,
+    language: str,
+    logical_id: str,
+    page_id: str,
+    is_virtual: bool,
+    template_manager: Optional[TemplateManager],
+    source_label: str,
+) -> str:
+    section = _section_from_logical_id(logical_id)
+    if template_manager is not None:
+        context = {
+            "title": metadata.title,
+            "description": metadata.description,
+            "lang": metadata.lang,
+            "language": language,
+            "section": section,
+            "page_id": page_id,
+            "logical_id": logical_id,
+            "is_virtual": is_virtual,
+            "metadata": metadata,
+            "content": Markup(content_html),
+            "inlinks": Markup(inlinks_html),
+        }
+        try:
+            rendered = template_manager.render_if_available(
+                section, context
+            )
+        except TemplateRenderError as exc:
+            raise GeneratorError(
+                f"{source_label}: template error: {exc}"
+            ) from exc
+        if rendered is not None:
+            return rendered
+
+    return _render_page(metadata, content_html, inlinks_html)
 
 
 def _extract_html_body(lwarp_html: str, source_path: Path) -> str:
@@ -882,6 +936,13 @@ class SiteGenerator:
             except ValueError as exc:
                 raise GeneratorError(str(exc)) from exc
 
+        template_dir = find_template_dir(source_root, config_path)
+        template_manager = (
+            TemplateManager(template_dir)
+            if template_dir is not None
+            else None
+        )
+
         discovered_posts = (
             _discover_i18n_posts(source_root, i18n)
             if i18n is not None
@@ -1054,10 +1115,16 @@ class SiteGenerator:
                 i18n,
                 page.language,
             )
-            page_html = _render_page(
+            page_html = _render_final_page(
                 page.metadata,
                 resolved_content[page.page_id],
                 inlinks_html,
+                language=page.language,
+                logical_id=page.logical_id,
+                page_id=page.page_id,
+                is_virtual=False,
+                template_manager=template_manager,
+                source_label=str(page.source_path),
             )
             output_path = (
                 output_root / page.output_dir / "index.html"
@@ -1083,7 +1150,17 @@ class SiteGenerator:
                 i18n,
                 virtual_language,
             )
-            page_html = _render_page(metadata, "", inlinks_html)
+            page_html = _render_final_page(
+                metadata,
+                "",
+                inlinks_html,
+                language=virtual_language,
+                logical_id=resolved.logical_id,
+                page_id=target_id,
+                is_virtual=True,
+                template_manager=template_manager,
+                source_label=target_id,
+            )
             output_path = (
                 output_root / target_output_dir / "index.html"
             )
