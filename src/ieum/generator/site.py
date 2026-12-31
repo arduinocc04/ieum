@@ -25,7 +25,12 @@ from ieum.generator.references import (
     tokenize_relative_urls,
 )
 from ieum.generator.sections import SectionIndex, build_section_index
-from ieum.parser import MetadataReader, PostMetadata
+from ieum.generator.i18n import (
+    I18nConfig,
+    find_i18n_config,
+    load_i18n_config,
+)
+from ieum.parser import MetadataError, MetadataReader, PostMetadata
 
 
 IMAGE_SUFFIXES = frozenset(
@@ -62,6 +67,8 @@ class _DiscoveredPost:
     output_dir: Path
     source_path: Path
     source_format: Literal["markdown", "latex"]
+    language: Optional[str] = None
+    logical_id: str = ""
 
 
 @dataclass
@@ -72,6 +79,8 @@ class _Page:
     source_path: Path
     source_format: Literal["markdown", "latex"]
     metadata: PostMetadata
+    language: str = ""
+    logical_id: str = ""
     markdown_body: str = ""
     tokens: Optional[list[Any]] = None
     references: list[Reference] = field(default_factory=list)
@@ -79,12 +88,19 @@ class _Page:
     section_index: Optional[SectionIndex] = None
 
 
+@dataclass(frozen=True)
+class _ResolvedReference:
+    concrete_id: str
+    logical_id: str
+    language: str
+
+
 def _page_id_from_output_dir(output_dir: Path) -> str:
     value = output_dir.as_posix()
     return "" if value == "." else value
 
 
-def _discover_posts(source_root: Path) -> list[_DiscoveredPost]:
+def _discover_legacy_posts(source_root: Path) -> list[_DiscoveredPost]:
     posts: list[_DiscoveredPost] = []
 
     for dirpath, dirnames, filenames in os.walk(source_root):
@@ -146,6 +162,169 @@ def _discover_posts(source_root: Path) -> list[_DiscoveredPost]:
             )
         outputs[post.output_dir] = post.source_path
 
+    return posts
+
+
+def _discover_i18n_posts(
+    source_root: Path,
+    i18n: I18nConfig,
+) -> list[_DiscoveredPost]:
+    posts: list[_DiscoveredPost] = []
+    languages = set(i18n.languages)
+
+    def rel_text(rel_dir: Path) -> str:
+        return "" if rel_dir == Path(".") else rel_dir.as_posix()
+
+    def add_post(
+        source_dir: Path,
+        logical_id: str,
+        language: Optional[str],
+        source_path: Path,
+        source_format: Literal["markdown", "latex"],
+    ) -> None:
+        output_dir = (
+            Path(language) / Path(logical_id)
+            if language is not None and logical_id
+            else Path(language) if language is not None else Path(logical_id)
+        )
+        posts.append(
+            _DiscoveredPost(
+                source_dir=source_dir,
+                output_dir=output_dir,
+                source_path=source_path,
+                source_format=source_format,
+                language=language,
+                logical_id=logical_id,
+            )
+        )
+
+    def visit(directory: Path, rel_dir: Path) -> None:
+        entries = sorted(directory.iterdir(), key=lambda path: path.name)
+        subdirs = [path for path in entries if path.is_dir()]
+        files = [path for path in entries if path.is_file()]
+
+        for subdir in subdirs:
+            if subdir.name not in languages:
+                continue
+
+            sub_files = sorted(
+                (path for path in subdir.iterdir() if path.is_file()),
+                key=lambda path: path.name,
+            )
+            md_files = [
+                path
+                for path in sub_files
+                if path.suffix.lower() == ".md"
+            ]
+            tex_files = [
+                path
+                for path in sub_files
+                if path.suffix.lower() == ".tex"
+            ]
+            main_tex = next(
+                (path for path in tex_files if path.name == "main.tex"),
+                None,
+            )
+            logical_id = rel_text(rel_dir)
+
+            if len(md_files) > 1:
+                names = ", ".join(path.name for path in md_files)
+                raise GeneratorError(
+                    f"{subdir}: language directory contains multiple "
+                    f"Markdown files ({names}); use exactly one"
+                )
+            if md_files and main_tex is not None:
+                raise GeneratorError(
+                    f"{subdir}: language directory contains both Markdown "
+                    "and main.tex; use only one"
+                )
+
+            if md_files:
+                add_post(
+                    source_dir=rel_dir / subdir.name,
+                    logical_id=logical_id,
+                    language=subdir.name,
+                    source_path=md_files[0],
+                    source_format="markdown",
+                )
+            elif main_tex is not None:
+                add_post(
+                    source_dir=rel_dir / subdir.name,
+                    logical_id=logical_id,
+                    language=subdir.name,
+                    source_path=main_tex,
+                    source_format="latex",
+                )
+            elif len(tex_files) == 1:
+                add_post(
+                    source_dir=rel_dir / subdir.name,
+                    logical_id=logical_id,
+                    language=subdir.name,
+                    source_path=tex_files[0],
+                    source_format="latex",
+                )
+
+        for subdir in subdirs:
+            if subdir.name not in languages:
+                visit(subdir, rel_dir / subdir.name)
+
+        md_files = sorted(
+            (
+                path
+                for path in files
+                if path.suffix.lower() == ".md"
+            ),
+            key=lambda path: path.name,
+        )
+        for path in md_files:
+            if path.stem in languages:
+                add_post(
+                    source_dir=rel_dir,
+                    logical_id=rel_text(rel_dir),
+                    language=path.stem,
+                    source_path=path,
+                    source_format="markdown",
+                )
+            else:
+                add_post(
+                    source_dir=rel_dir,
+                    logical_id=rel_text(rel_dir / path.stem),
+                    language=None,
+                    source_path=path,
+                    source_format="markdown",
+                )
+
+        tex_files = sorted(
+            (
+                path
+                for path in files
+                if path.suffix.lower() == ".tex"
+            ),
+            key=lambda path: path.name,
+        )
+        main_tex = next(
+            (path for path in tex_files if path.name == "main.tex"),
+            None,
+        )
+        if main_tex is not None:
+            add_post(
+                source_dir=rel_dir,
+                logical_id=rel_text(rel_dir),
+                language=None,
+                source_path=main_tex,
+                source_format="latex",
+            )
+        elif len(tex_files) == 1:
+            path = tex_files[0]
+            add_post(
+                source_dir=rel_dir,
+                logical_id=rel_text(rel_dir / path.stem),
+                language=None,
+                source_path=path,
+                source_format="latex",
+            )
+
+    visit(source_root, Path("."))
     return posts
 
 
@@ -351,14 +530,70 @@ def _render_latex_posts(
     return generated_images
 
 
-def _detect_embed_cycles(pages: dict[str, _Page]) -> None:
+def _resolve_reference_target(
+    reference: Reference,
+    owner_page: _Page,
+    pages: dict[str, _Page],
+    i18n: Optional[I18nConfig],
+) -> _ResolvedReference:
+    target = reference.target
+
+    if i18n is None:
+        return _ResolvedReference(
+            concrete_id=target,
+            logical_id=target,
+            language=owner_page.language,
+        )
+
+    if "/" in target:
+        logical_part, language_part = target.rsplit("/", 1)
+        if language_part in i18n.languages:
+            return _ResolvedReference(
+                concrete_id=f"{language_part}/{logical_part}",
+                logical_id=logical_part,
+                language=language_part,
+            )
+
+    owner_language = owner_page.language
+    owner_candidate = f"{owner_language}/{target}"
+    if owner_candidate in pages:
+        return _ResolvedReference(
+            concrete_id=owner_candidate,
+            logical_id=target,
+            language=owner_language,
+        )
+
+    default_candidate = f"{i18n.default_language}/{target}"
+    if default_candidate in pages:
+        return _ResolvedReference(
+            concrete_id=default_candidate,
+            logical_id=target,
+            language=i18n.default_language,
+        )
+
+    return _ResolvedReference(
+        concrete_id=owner_candidate,
+        logical_id=target,
+        language=owner_language,
+    )
+
+
+def _detect_embed_cycles(
+    pages: dict[str, _Page],
+    i18n: Optional[I18nConfig],
+) -> None:
     adjacency: dict[str, list[str]] = {}
     for page_id, page in pages.items():
-        adjacency[page_id] = [
-            reference.target
-            for reference in page.references
-            if reference.kind == "embed" and reference.target in pages
-        ]
+        targets: list[str] = []
+        for reference in page.references:
+            if reference.kind != "embed":
+                continue
+            resolved = _resolve_reference_target(
+                reference, page, pages, i18n
+            )
+            if resolved.concrete_id in pages:
+                targets.append(resolved.concrete_id)
+        adjacency[page_id] = targets
 
     state: dict[str, int] = {}
     stack: list[str] = []
@@ -394,21 +629,20 @@ def _target_output_dir(
     return Path(page_id)
 
 
-def _target_title(page_id: str, pages: dict[str, _Page]) -> str:
-    if page_id in pages:
-        return pages[page_id].metadata.title
-    return page_id
-
-
 def _expand_embeds_for_page(
     host_page: _Page,
     pages: dict[str, _Page],
     token_store: TokenStore,
+    i18n: Optional[I18nConfig],
 ) -> str:
     def expand(html_text: str, stack: list[str]) -> str:
         def resolve_embed(stored: StoredReference) -> str:
             reference = stored.reference
-            target_id = reference.target
+            owner_page = pages.get(stored.owner_id, host_page)
+            resolved = _resolve_reference_target(
+                reference, owner_page, pages, i18n
+            )
+            target_id = resolved.concrete_id
             if target_id not in pages:
                 return ""
             if target_id in stack:
@@ -447,17 +681,24 @@ def _expand_embeds_for_page(
     return expand(host_page.content_html, [host_page.page_id])
 
 
-def _reference_counts(pages: dict[str, _Page]) -> dict[str, dict[str, int]]:
+def _reference_counts(
+    pages: dict[str, _Page],
+    i18n: Optional[I18nConfig],
+) -> dict[str, dict[str, int]]:
     counts: dict[str, dict[str, int]] = {}
 
     for page_id, page in pages.items():
         page_counts: dict[str, int] = {}
         for reference in page.references:
-            if reference.target == page_id:
-                continue
-            page_counts[reference.target] = (
-                page_counts.get(reference.target, 0) + 1
+            resolved = _resolve_reference_target(
+                reference, page, pages, i18n
             )
+            target_id = resolved.concrete_id
+            if target_id == page_id:
+                continue
+            if i18n is not None and resolved.language != page.language:
+                continue
+            page_counts[target_id] = page_counts.get(target_id, 0) + 1
         counts[page_id] = page_counts
 
     return counts
@@ -468,6 +709,8 @@ def _build_inlinks_html(
     target_output_dir: Path,
     pages: dict[str, _Page],
     out_counts: dict[str, dict[str, int]],
+    i18n: Optional[I18nConfig],
+    language: str,
 ) -> str:
     entries: list[tuple[float, str, str, str, str]] = []
     target_counts = out_counts.get(target_id, {})
@@ -501,6 +744,11 @@ def _build_inlinks_html(
         return ""
 
     entries.sort(key=lambda entry: (entry[0], entry[1], entry[2]))
+    heading = (
+        i18n.ui_string(language, "inlinks", "Inlinks")
+        if i18n is not None
+        else "Inlinks"
+    )
     items = "\n".join(
         f'<li><a href="{html.escape(entry[4], quote=True)}">'
         f"{html.escape(entry[3])}</a></li>"
@@ -509,7 +757,7 @@ def _build_inlinks_html(
     return (
         "<hr>\n"
         '<section class="inlinks">\n'
-        "<h2>Inlinks</h2>\n"
+        f"<h2>{html.escape(heading)}</h2>\n"
         "<ul>\n"
         f"{items}\n"
         "</ul>\n"
@@ -521,16 +769,23 @@ def _resolve_reference_for_host(
     stored: StoredReference,
     host_page: _Page,
     pages: dict[str, _Page],
+    i18n: Optional[I18nConfig],
+    virtual_titles: dict[str, str],
 ) -> str:
     reference = stored.reference
     if reference.kind == "embed":
         return ""
 
-    target_id = reference.target
+    owner_page = pages.get(stored.owner_id, host_page)
+    resolved = _resolve_reference_target(
+        reference, owner_page, pages, i18n
+    )
+    target_id = resolved.concrete_id
+    target_page = pages.get(target_id)
     fragment = ""
 
-    if reference.headings and target_id in pages:
-        target = pages[target_id]
+    if reference.headings and target_page is not None:
+        target = target_page
         if target.section_index is not None:
             match = target.section_index.resolve_heading(
                 reference.headings
@@ -548,7 +803,12 @@ def _resolve_reference_for_host(
         target_dir,
         fragment=fragment,
     )
-    label = reference.label or _target_title(target_id, pages)
+    if reference.label:
+        label = reference.label
+    elif target_page is not None:
+        label = target_page.metadata.title
+    else:
+        label = virtual_titles.get(target_id, resolved.logical_id)
     return (
         f'<a href="{html.escape(href, quote=True)}">'
         f"{html.escape(label)}</a>"
@@ -574,7 +834,10 @@ def _resolve_url_for_host(
 class SiteGenerator:
     @staticmethod
     def generate(
-        source_dir: Union[str, Path], output_dir: Union[str, Path]
+        source_dir: Union[str, Path],
+        output_dir: Union[str, Path],
+        *,
+        i18n_config: Optional[Union[str, Path]] = None,
     ) -> GenerationResult:
         source_root = Path(source_dir).resolve()
         output_root = Path(output_dir).resolve()
@@ -602,22 +865,84 @@ class SiteGenerator:
                 f"{output_root}"
             )
 
-        discovered_posts = _discover_posts(source_root)
+        config_path: Optional[Path] = None
+        i18n: Optional[I18nConfig] = None
+        if i18n_config is not None:
+            config_path = Path(i18n_config).resolve()
+            if not config_path.is_file():
+                raise GeneratorError(
+                    f"i18n config does not exist: {config_path}"
+                )
+        else:
+            config_path = find_i18n_config(source_root)
+
+        if config_path is not None:
+            try:
+                i18n = load_i18n_config(config_path)
+            except ValueError as exc:
+                raise GeneratorError(str(exc)) from exc
+
+        discovered_posts = (
+            _discover_i18n_posts(source_root, i18n)
+            if i18n is not None
+            else _discover_legacy_posts(source_root)
+        )
         warnings: list[str] = []
         pages: dict[str, _Page] = {}
         prepared_posts: list[_Page] = []
 
         for discovered in discovered_posts:
-            read_result = MetadataReader.read_file(discovered.source_path)
+            read_result = MetadataReader.read_file(
+                discovered.source_path,
+                require_lang=i18n is None,
+            )
             warnings.extend(read_result.warnings)
-            page_id = _page_id_from_output_dir(discovered.output_dir)
+            metadata = read_result.metadata
+
+            if i18n is None:
+                language = metadata.lang
+                logical_id = (
+                    discovered.logical_id
+                    or _page_id_from_output_dir(discovered.output_dir)
+                )
+                output_dir = discovered.output_dir
+            else:
+                if discovered.language is not None:
+                    language = discovered.language
+                    if metadata.lang and metadata.lang != language:
+                        raise MetadataError(
+                            f"{discovered.source_path}: metadata field "
+                            f"'lang' {metadata.lang!r} does not match path "
+                            f"language {language!r}"
+                        )
+                    metadata.lang = language
+                else:
+                    language = metadata.lang or i18n.default_language
+                    metadata.lang = language
+                    if language not in i18n.languages:
+                        raise MetadataError(
+                            f"{discovered.source_path}: metadata field "
+                            f"'lang' {language!r} is not listed in "
+                            f"{config_path}"
+                        )
+
+                logical_id = discovered.logical_id
+                output_dir = (
+                    Path(language) / Path(logical_id)
+                    if logical_id
+                    else Path(language)
+                )
+
+            page_id = _page_id_from_output_dir(output_dir)
             page = _Page(
                 page_id=page_id,
                 source_dir=discovered.source_dir,
-                output_dir=discovered.output_dir,
+                output_dir=output_dir,
                 source_path=discovered.source_path,
                 source_format=discovered.source_format,
-                metadata=read_result.metadata,
+                metadata=metadata,
+                language=language,
+                logical_id=logical_id,
                 markdown_body=(
                     read_result.body
                     if discovered.source_format == "markdown"
@@ -626,6 +951,23 @@ class SiteGenerator:
             )
             pages[page_id] = page
             prepared_posts.append(page)
+
+        prepared_posts.sort(
+            key=lambda page: (
+                page.output_dir.as_posix(),
+                page.source_path.as_posix(),
+            )
+        )
+
+        outputs: dict[Path, Path] = {}
+        for page in prepared_posts:
+            if page.output_dir in outputs:
+                raise GeneratorError(
+                    f"{outputs[page.output_dir]} and {page.source_path} both "
+                    f"map to output directory "
+                    f"'{page.output_dir.as_posix()}' (index.html collision)"
+                )
+            outputs[page.output_dir] = page.source_path
 
         token_store = TokenStore()
         markdown = create_markdown_parser()
@@ -651,7 +993,7 @@ class SiteGenerator:
             else:
                 latex_posts.append(page)
 
-        _detect_embed_cycles(pages)
+        _detect_embed_cycles(pages, i18n)
 
         generated_images = _render_latex_posts(
             latex_posts,
@@ -659,25 +1001,40 @@ class SiteGenerator:
             token_store,
         )
 
-        out_counts = _reference_counts(pages)
-        virtual_ids = sorted(
-            {
-                reference.target
-                for page in prepared_posts
-                for reference in page.references
-                if reference.target not in pages
-            }
-        )
+        out_counts = _reference_counts(pages, i18n)
+        virtual_info: dict[str, _ResolvedReference] = {}
+        for page in prepared_posts:
+            for reference in page.references:
+                resolved = _resolve_reference_target(
+                    reference, page, pages, i18n
+                )
+                if resolved.concrete_id not in pages:
+                    virtual_info.setdefault(
+                        resolved.concrete_id, resolved
+                    )
+        virtual_ids = sorted(virtual_info)
+        virtual_titles = {
+            target_id: (
+                resolved.logical_id
+                if i18n is not None
+                else target_id
+            )
+            for target_id, resolved in virtual_info.items()
+        }
 
         resolved_content: dict[str, str] = {}
         for page in prepared_posts:
             expanded = _expand_embeds_for_page(
-                page, pages, token_store
+                page, pages, token_store, i18n
             )
             resolved_content[page.page_id] = token_store.resolve_all(
                 expanded,
                 lambda stored, host=page: _resolve_reference_for_host(
-                    stored, host, pages
+                    stored,
+                    host,
+                    pages,
+                    i18n,
+                    virtual_titles,
                 ),
                 lambda stored, host=page: _resolve_url_for_host(
                     stored, host, pages
@@ -694,6 +1051,8 @@ class SiteGenerator:
                 page.output_dir,
                 pages,
                 out_counts,
+                i18n,
+                page.language,
             )
             page_html = _render_page(
                 page.metadata,
@@ -708,12 +1067,21 @@ class SiteGenerator:
         virtual_outputs: list[tuple[Path, str]] = []
         for target_id in virtual_ids:
             target_output_dir = Path(target_id)
-            metadata = PostMetadata(title=target_id, lang="und")
+            resolved = virtual_info[target_id]
+            virtual_language = (
+                resolved.language if i18n is not None else "und"
+            )
+            metadata = PostMetadata(
+                title=virtual_titles[target_id],
+                lang=virtual_language,
+            )
             inlinks_html = _build_inlinks_html(
                 target_id,
                 target_output_dir,
                 pages,
                 out_counts,
+                i18n,
+                virtual_language,
             )
             page_html = _render_page(metadata, "", inlinks_html)
             output_path = (

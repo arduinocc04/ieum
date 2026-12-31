@@ -195,6 +195,7 @@ def _inner_text(inner_html: str, remove_section_number: bool) -> str:
 
 def _slugify(text: str) -> str:
     slug = _normalize_space(text).casefold()
+    slug = re.sub(r"\s+", "-", slug)
     slug = re.sub(r"[^\w\-]+", "", slug, flags=re.UNICODE)
     slug = re.sub(r"-{2,}", "-", slug).strip("-")
     return slug or "section"
