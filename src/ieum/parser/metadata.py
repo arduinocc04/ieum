@@ -47,7 +47,9 @@ def _field_error(source_path: str, field_name: str, message: str) -> MetadataErr
 
 
 def _parse_and_validate_yaml(
-    raw_yaml: str, source_path: str
+    raw_yaml: str,
+    source_path: str,
+    require_lang: bool = True,
 ) -> tuple[PostMetadata, list[str]]:
     try:
         data = yaml.safe_load(raw_yaml)
@@ -76,19 +78,24 @@ def _parse_and_validate_yaml(
     if not title.strip():
         raise _field_error(source_path, "title", "must not be empty")
 
+    normalized_lang = ""
     if "lang" not in data:
-        raise _field_error(source_path, "lang", "is required")
-    lang: Any = data["lang"]
-    if not isinstance(lang, str):
-        raise _field_error(source_path, "lang", "must be a string")
-    if not lang.strip():
-        raise _field_error(source_path, "lang", "must not be empty")
-    if not _LANG_PATTERN.fullmatch(lang):
-        raise _field_error(
-            source_path, "lang", f"must be a BCP 47 language tag (got {lang!r})"
-        )
-    primary, separator, remainder = lang.partition("-")
-    normalized_lang = primary.lower() + separator + remainder
+        if require_lang:
+            raise _field_error(source_path, "lang", "is required")
+    else:
+        lang: Any = data["lang"]
+        if not isinstance(lang, str):
+            raise _field_error(source_path, "lang", "must be a string")
+        if not lang.strip():
+            raise _field_error(source_path, "lang", "must not be empty")
+        if not _LANG_PATTERN.fullmatch(lang):
+            raise _field_error(
+                source_path,
+                "lang",
+                f"must be a BCP 47 language tag (got {lang!r})",
+            )
+        primary, separator, remainder = lang.partition("-")
+        normalized_lang = primary.lower() + separator + remainder
 
     description: Any = data.get("description", "")
     if not isinstance(description, str):
@@ -123,7 +130,11 @@ def _parse_and_validate_yaml(
 
 class MetadataReader:
     @staticmethod
-    def read_file(filename: Union[str, Path]) -> MetadataReadResult:
+    def read_file(
+        filename: Union[str, Path],
+        *,
+        require_lang: bool = True,
+    ) -> MetadataReadResult:
         path = Path(filename)
         source_path = str(path)
 
@@ -136,9 +147,17 @@ class MetadataReader:
 
         suffix = path.suffix.lower()
         if suffix == ".md":
-            return MetadataReader.parse_markdown(source, source_path)
+            return MetadataReader.parse_markdown(
+                source,
+                source_path,
+                require_lang=require_lang,
+            )
         if suffix == ".tex":
-            return MetadataReader.parse_latex(source, source_path)
+            return MetadataReader.parse_latex(
+                source,
+                source_path,
+                require_lang=require_lang,
+            )
 
         raise MetadataError(
             f"{source_path}: unsupported source format "
@@ -147,7 +166,10 @@ class MetadataReader:
 
     @staticmethod
     def parse_markdown(
-        source: str, source_path: Union[str, Path] = "<markdown>"
+        source: str,
+        source_path: Union[str, Path] = "<markdown>",
+        *,
+        require_lang: bool = True,
     ) -> MetadataReadResult:
         path_label = str(source_path)
         lines = source.splitlines(keepends=True)
@@ -171,7 +193,11 @@ class MetadataReader:
 
         yaml_text = "".join(lines[1:end_index])
         body = "".join(lines[end_index + 1 :])
-        metadata, warnings = _parse_and_validate_yaml(yaml_text, path_label)
+        metadata, warnings = _parse_and_validate_yaml(
+            yaml_text,
+            path_label,
+            require_lang=require_lang,
+        )
 
         return MetadataReadResult(
             metadata=metadata,
@@ -182,7 +208,10 @@ class MetadataReader:
 
     @staticmethod
     def parse_latex(
-        source: str, source_path: Union[str, Path] = "<latex>"
+        source: str,
+        source_path: Union[str, Path] = "<latex>",
+        *,
+        require_lang: bool = True,
     ) -> MetadataReadResult:
         path_label = str(source_path)
         lines = source.splitlines(keepends=True)
@@ -252,7 +281,9 @@ class MetadataReader:
             yaml_lines.append(yaml_line + "\n")
 
         metadata, warnings = _parse_and_validate_yaml(
-            "".join(yaml_lines), path_label
+            "".join(yaml_lines),
+            path_label,
+            require_lang=require_lang,
         )
         body = "".join(lines[:start_index] + lines[end_index + 1 :])
 
