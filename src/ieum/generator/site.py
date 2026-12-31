@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import html
 import os
 import re
@@ -6,10 +8,23 @@ import subprocess
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Optional, Union
+from typing import Any, Literal, Optional, Union
+from urllib.parse import quote
 
 from ieum.converter.latex import polish_tex
-from ieum.converter.markdown.convert_md import MdConverter
+from ieum.generator.references import (
+    Reference,
+    StoredReference,
+    StoredUrl,
+    TokenStore,
+    create_markdown_parser,
+    parse_markdown_with_references,
+    relative_page_url,
+    render_markdown_tokens,
+    resolve_raw_url,
+    tokenize_relative_urls,
+)
+from ieum.generator.sections import SectionIndex, build_section_index
 from ieum.parser import MetadataReader, PostMetadata
 
 
@@ -38,6 +53,7 @@ class GenerationResult:
     posts: list[GeneratedPost] = field(default_factory=list)
     images: list[Path] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    virtual_pages: list[Path] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -48,20 +64,24 @@ class _DiscoveredPost:
     source_format: Literal["markdown", "latex"]
 
 
-@dataclass(frozen=True)
-class _PreparedPost:
+@dataclass
+class _Page:
+    page_id: str
     source_dir: Path
     output_dir: Path
     source_path: Path
     source_format: Literal["markdown", "latex"]
     metadata: PostMetadata
     markdown_body: str = ""
+    tokens: Optional[list[Any]] = None
+    references: list[Reference] = field(default_factory=list)
+    content_html: str = ""
+    section_index: Optional[SectionIndex] = None
 
 
-@dataclass(frozen=True)
-class _RenderedPage:
-    post: _PreparedPost
-    html_text: str
+def _page_id_from_output_dir(output_dir: Path) -> str:
+    value = output_dir.as_posix()
+    return "" if value == "." else value
 
 
 def _discover_posts(source_root: Path) -> list[_DiscoveredPost]:
@@ -154,7 +174,11 @@ def _find_direct_tex_files(directory: Path) -> list[Path]:
     )
 
 
-def _render_page(metadata: PostMetadata, body_html: str) -> str:
+def _render_page(
+    metadata: PostMetadata,
+    body_html: str,
+    inlinks_html: str = "",
+) -> str:
     escaped_title = html.escape(metadata.title)
     escaped_lang = html.escape(metadata.lang, quote=True)
 
@@ -165,8 +189,16 @@ def _render_page(metadata: PostMetadata, body_html: str) -> str:
             f'\n<meta name="description" content="{escaped_description}">'
         )
 
+    content_parts = []
     body = body_html.strip()
-    body_block = f"{body}\n" if body else ""
+    if body:
+        content_parts.append(body)
+    inlinks = inlinks_html.strip()
+    if inlinks:
+        content_parts.append(inlinks)
+    body_block = "\n".join(content_parts)
+    if body_block:
+        body_block += "\n"
 
     return (
         "<!DOCTYPE html>\n"
@@ -231,14 +263,14 @@ def _run_command(
 
 
 def _render_latex_posts(
-    posts: list[_PreparedPost],
+    posts: list[_Page],
     source_root: Path,
-) -> tuple[list[_RenderedPage], dict[Path, bytes]]:
-    pages: list[_RenderedPage] = []
+    token_store: TokenStore,
+) -> dict[Path, bytes]:
     generated_images: dict[Path, bytes] = {}
 
     if not posts:
-        return pages, generated_images
+        return generated_images
 
     with tempfile.TemporaryDirectory(prefix="ieum-generator-") as temp_dir:
         stage_root = Path(temp_dir) / "source"
@@ -288,12 +320,12 @@ def _render_latex_posts(
 
             lwarp_html = lwarp_html_path.read_text(encoding="utf-8")
             body_html = _extract_html_body(lwarp_html, post.source_path)
-            pages.append(
-                _RenderedPage(
-                    post=post,
-                    html_text=_render_page(post.metadata, body_html),
-                )
+            tokenized_html = tokenize_relative_urls(
+                body_html, post.page_id, token_store
             )
+            section_index = build_section_index(tokenized_html, "latex")
+            post.content_html = section_index.html
+            post.section_index = section_index
 
             for image_path in sorted(stage_post_dir.rglob("*")):
                 if (
@@ -316,8 +348,227 @@ def _render_latex_posts(
                     post.output_dir / relative_to_post
                 ] = image_bytes
 
-    pages.sort(key=lambda page: page.post.output_dir.as_posix())
-    return pages, generated_images
+    return generated_images
+
+
+def _detect_embed_cycles(pages: dict[str, _Page]) -> None:
+    adjacency: dict[str, list[str]] = {}
+    for page_id, page in pages.items():
+        adjacency[page_id] = [
+            reference.target
+            for reference in page.references
+            if reference.kind == "embed" and reference.target in pages
+        ]
+
+    state: dict[str, int] = {}
+    stack: list[str] = []
+
+    def visit(page_id: str) -> None:
+        state[page_id] = 1
+        stack.append(page_id)
+
+        for target_id in adjacency[page_id]:
+            target_state = state.get(target_id, 0)
+            if target_state == 1:
+                start = stack.index(target_id)
+                cycle = stack[start:] + [target_id]
+                raise GeneratorError(
+                    "embed cycle: " + " -> ".join(cycle)
+                )
+            if target_state == 0:
+                visit(target_id)
+
+        stack.pop()
+        state[page_id] = 2
+
+    for page_id in sorted(adjacency):
+        if state.get(page_id, 0) == 0:
+            visit(page_id)
+
+
+def _target_output_dir(
+    page_id: str, pages: dict[str, _Page]
+) -> Path:
+    if page_id in pages:
+        return pages[page_id].output_dir
+    return Path(page_id)
+
+
+def _target_title(page_id: str, pages: dict[str, _Page]) -> str:
+    if page_id in pages:
+        return pages[page_id].metadata.title
+    return page_id
+
+
+def _expand_embeds_for_page(
+    host_page: _Page,
+    pages: dict[str, _Page],
+    token_store: TokenStore,
+) -> str:
+    def expand(html_text: str, stack: list[str]) -> str:
+        def resolve_embed(stored: StoredReference) -> str:
+            reference = stored.reference
+            target_id = reference.target
+            if target_id not in pages:
+                return ""
+            if target_id in stack:
+                start = stack.index(target_id)
+                cycle = stack[start:] + [target_id]
+                raise GeneratorError(
+                    "embed cycle: " + " -> ".join(cycle)
+                )
+
+            target = pages[target_id]
+            if reference.headings:
+                if target.section_index is None:
+                    raw = ""
+                else:
+                    match = target.section_index.resolve_heading(
+                        reference.headings
+                    )
+                    raw = (
+                        ""
+                        if match is None
+                        else target.section_index.slice(
+                            match, reference.cutoff
+                        )
+                    )
+            else:
+                raw = target.content_html
+
+            if not raw:
+                return ""
+            return expand(raw, stack + [target_id])
+
+        return token_store.replace_embed_references(
+            html_text, resolve_embed
+        )
+
+    return expand(host_page.content_html, [host_page.page_id])
+
+
+def _reference_counts(pages: dict[str, _Page]) -> dict[str, dict[str, int]]:
+    counts: dict[str, dict[str, int]] = {}
+
+    for page_id, page in pages.items():
+        page_counts: dict[str, int] = {}
+        for reference in page.references:
+            if reference.target == page_id:
+                continue
+            page_counts[reference.target] = (
+                page_counts.get(reference.target, 0) + 1
+            )
+        counts[page_id] = page_counts
+
+    return counts
+
+
+def _build_inlinks_html(
+    target_id: str,
+    target_output_dir: Path,
+    pages: dict[str, _Page],
+    out_counts: dict[str, dict[str, int]],
+) -> str:
+    entries: list[tuple[float, str, str, str, str]] = []
+    target_counts = out_counts.get(target_id, {})
+
+    for source_id, source in pages.items():
+        if source_id == target_id:
+            continue
+        back_count = out_counts.get(source_id, {}).get(target_id, 0)
+        if back_count == 0:
+            continue
+
+        reciprocal_count = target_counts.get(source_id, 0)
+        relation_score = (
+            back_count
+            + reciprocal_count
+            + min(back_count, reciprocal_count)
+        )
+        title = source.metadata.title
+        href = relative_page_url(target_output_dir, source.output_dir)
+        entries.append(
+            (
+                -float(relation_score),
+                title.casefold(),
+                source_id,
+                title,
+                href,
+            )
+        )
+
+    if not entries:
+        return ""
+
+    entries.sort(key=lambda entry: (entry[0], entry[1], entry[2]))
+    items = "\n".join(
+        f'<li><a href="{html.escape(entry[4], quote=True)}">'
+        f"{html.escape(entry[3])}</a></li>"
+        for entry in entries
+    )
+    return (
+        "<hr>\n"
+        '<section class="inlinks">\n'
+        "<h2>Inlinks</h2>\n"
+        "<ul>\n"
+        f"{items}\n"
+        "</ul>\n"
+        "</section>"
+    )
+
+
+def _resolve_reference_for_host(
+    stored: StoredReference,
+    host_page: _Page,
+    pages: dict[str, _Page],
+) -> str:
+    reference = stored.reference
+    if reference.kind == "embed":
+        return ""
+
+    target_id = reference.target
+    fragment = ""
+
+    if reference.headings and target_id in pages:
+        target = pages[target_id]
+        if target.section_index is not None:
+            match = target.section_index.resolve_heading(
+                reference.headings
+            )
+            if match is not None:
+                fragment = quote(match.fragment, safe="-_.~")
+            elif len(reference.headings) == 1:
+                query = " ".join(reference.headings[0][1].split())
+                if query in target.section_index.element_ids:
+                    fragment = quote(query, safe="-_.~")
+
+    target_dir = _target_output_dir(target_id, pages)
+    href = relative_page_url(
+        host_page.output_dir,
+        target_dir,
+        fragment=fragment,
+    )
+    label = reference.label or _target_title(target_id, pages)
+    return (
+        f'<a href="{html.escape(href, quote=True)}">'
+        f"{html.escape(label)}</a>"
+    )
+
+
+def _resolve_url_for_host(
+    stored: StoredUrl,
+    host_page: _Page,
+    pages: dict[str, _Page],
+) -> str:
+    owner_dir = _target_output_dir(stored.owner_id, pages)
+    resolved = resolve_raw_url(
+        stored.url,
+        host_id=host_page.page_id,
+        host_dir=host_page.output_dir,
+        owner_id=stored.owner_id,
+        owner_dir=owner_dir,
+    )
+    return html.escape(resolved, quote=True)
 
 
 class SiteGenerator:
@@ -352,71 +603,146 @@ class SiteGenerator:
             )
 
         discovered_posts = _discover_posts(source_root)
-        prepared_posts: list[_PreparedPost] = []
         warnings: list[str] = []
+        pages: dict[str, _Page] = {}
+        prepared_posts: list[_Page] = []
 
         for discovered in discovered_posts:
             read_result = MetadataReader.read_file(discovered.source_path)
             warnings.extend(read_result.warnings)
-            prepared_posts.append(
-                _PreparedPost(
-                    source_dir=discovered.source_dir,
-                    output_dir=discovered.output_dir,
-                    source_path=discovered.source_path,
-                    source_format=discovered.source_format,
-                    metadata=read_result.metadata,
-                    markdown_body=(
-                        read_result.body
-                        if discovered.source_format == "markdown"
-                        else ""
-                    ),
-                )
+            page_id = _page_id_from_output_dir(discovered.output_dir)
+            page = _Page(
+                page_id=page_id,
+                source_dir=discovered.source_dir,
+                output_dir=discovered.output_dir,
+                source_path=discovered.source_path,
+                source_format=discovered.source_format,
+                metadata=read_result.metadata,
+                markdown_body=(
+                    read_result.body
+                    if discovered.source_format == "markdown"
+                    else ""
+                ),
             )
+            pages[page_id] = page
+            prepared_posts.append(page)
 
-        source_images = _find_source_images(source_root)
+        token_store = TokenStore()
+        markdown = create_markdown_parser()
+        latex_posts: list[_Page] = []
 
-        pages: list[_RenderedPage] = []
-        latex_posts: list[_PreparedPost] = []
-
-        for post in prepared_posts:
-            if post.source_format == "markdown":
-                pages.append(
-                    _RenderedPage(
-                        post=post,
-                        html_text=_render_page(
-                            post.metadata,
-                            MdConverter.render(post.markdown_body),
-                        ),
-                    )
+        for page in prepared_posts:
+            if page.source_format == "markdown":
+                tokens, references = parse_markdown_with_references(
+                    markdown, page.markdown_body
                 )
-            else:
-                latex_posts.append(post)
+                page.tokens = tokens
+                page.references = references
 
-        latex_pages, generated_images = _render_latex_posts(
+                rendered = render_markdown_tokens(
+                    markdown, tokens, token_store, page.page_id
+                )
+                tokenized = tokenize_relative_urls(
+                    rendered, page.page_id, token_store
+                )
+                section_index = build_section_index(tokenized, "markdown")
+                page.content_html = section_index.html
+                page.section_index = section_index
+            else:
+                latex_posts.append(page)
+
+        _detect_embed_cycles(pages)
+
+        generated_images = _render_latex_posts(
             latex_posts,
             source_root,
+            token_store,
         )
-        pages.extend(latex_pages)
-        pages.sort(key=lambda page: page.post.output_dir.as_posix())
+
+        out_counts = _reference_counts(pages)
+        virtual_ids = sorted(
+            {
+                reference.target
+                for page in prepared_posts
+                for reference in page.references
+                if reference.target not in pages
+            }
+        )
+
+        resolved_content: dict[str, str] = {}
+        for page in prepared_posts:
+            expanded = _expand_embeds_for_page(
+                page, pages, token_store
+            )
+            resolved_content[page.page_id] = token_store.resolve_all(
+                expanded,
+                lambda stored, host=page: _resolve_reference_for_host(
+                    stored, host, pages
+                ),
+                lambda stored, host=page: _resolve_url_for_host(
+                    stored, host, pages
+                ),
+            )
+
+        page_outputs: list[tuple[_Page, Path, str]] = []
+        for page in sorted(
+            prepared_posts,
+            key=lambda page: page.output_dir.as_posix(),
+        ):
+            inlinks_html = _build_inlinks_html(
+                page.page_id,
+                page.output_dir,
+                pages,
+                out_counts,
+            )
+            page_html = _render_page(
+                page.metadata,
+                resolved_content[page.page_id],
+                inlinks_html,
+            )
+            output_path = (
+                output_root / page.output_dir / "index.html"
+            )
+            page_outputs.append((page, output_path, page_html))
+
+        virtual_outputs: list[tuple[Path, str]] = []
+        for target_id in virtual_ids:
+            target_output_dir = Path(target_id)
+            metadata = PostMetadata(title=target_id, lang="und")
+            inlinks_html = _build_inlinks_html(
+                target_id,
+                target_output_dir,
+                pages,
+                out_counts,
+            )
+            page_html = _render_page(metadata, "", inlinks_html)
+            output_path = (
+                output_root / target_output_dir / "index.html"
+            )
+            virtual_outputs.append((output_path, page_html))
 
         output_root.mkdir(parents=True, exist_ok=True)
 
         generated_posts: list[GeneratedPost] = []
-        for page in pages:
-            output_path = (
-                output_root / page.post.output_dir / "index.html"
-            )
+        for page, output_path, page_html in page_outputs:
             output_path.parent.mkdir(parents=True, exist_ok=True)
-            output_path.write_text(page.html_text, encoding="utf-8")
+            output_path.write_text(page_html, encoding="utf-8")
             generated_posts.append(
                 GeneratedPost(
-                    source_path=page.post.source_path,
+                    source_path=page.source_path,
                     output_path=output_path,
-                    metadata=page.post.metadata,
-                    source_format=page.post.source_format,
+                    metadata=page.metadata,
+                    source_format=page.source_format,
                 )
             )
 
+        virtual_page_paths: list[Path] = []
+        for output_path, page_html in virtual_outputs:
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            output_path.write_text(page_html, encoding="utf-8")
+            virtual_page_paths.append(output_path)
+
+        source_images = _find_source_images(source_root)
         copied_images: dict[Path, None] = {}
         for source_image in source_images:
             relative_image = source_image.relative_to(source_root)
@@ -427,14 +753,14 @@ class SiteGenerator:
 
         # Pages that move into a filename-based subdirectory also need their
         # source-directory images beside the generated index.html.
-        for page in pages:
-            if page.post.output_dir == page.post.source_dir:
+        for page in prepared_posts:
+            if page.output_dir == page.source_dir:
                 continue
-            page_source_dir = source_root / page.post.source_dir
+            page_source_dir = source_root / page.source_dir
             for source_image in _find_source_images(page_source_dir):
                 relative_image = source_image.relative_to(page_source_dir)
                 destination = (
-                    output_root / page.post.output_dir / relative_image
+                    output_root / page.output_dir / relative_image
                 )
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source_image, destination)
@@ -453,8 +779,11 @@ class SiteGenerator:
             posts=generated_posts,
             images=list(copied_images),
             warnings=warnings,
+            virtual_pages=virtual_page_paths,
         )
+
 
 if __name__ == "__main__":
     import sys
+
     SiteGenerator.generate(sys.argv[1], sys.argv[2])
