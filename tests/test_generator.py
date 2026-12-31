@@ -66,7 +66,7 @@ class MarkdownGenerationTests(unittest.TestCase):
                 page,
             )
             self.assertIn("<h1>&lt;Post&gt; &amp; Title</h1>", page)
-            self.assertIn("<h2>Section</h2>", page)
+            self.assertIn('<h2 id="section">Section</h2>', page)
             self.assertIn("<strong>world</strong>", page)
             self.assertIn('<img src="pic.png" alt="Example" />', page)
             self.assertNotIn("unknown_key", page)
