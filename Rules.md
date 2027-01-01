@@ -4,6 +4,8 @@
 
 - Store metadata inside the source file; do not use sidecar metadata files.
 - Write source files as UTF-8.
+- Determine page and section types from source paths and `config/structure.yaml`, never from metadata.
+- Files in sections with type `page` do not parse metadata; treat the entire file as the page body.
 - Write `title` and `description` as plain text. Do not include Markdown, LaTeX, or HTML in them.
 - Do not repeat the post title at the start of the body (`# Title` in Markdown or `\maketitle` in an HTML LaTeX post). The site template renders the title header from `title`.
 - Use only the metadata fields listed below. Unknown fields are ignored with a warning.
@@ -14,7 +16,7 @@
 | Field | Required | Type | Default | Rules |
 | --- | --- | --- | --- | --- |
 | `title` | Yes | String | — | Non-empty. |
-| `lang` | Yes | String | — | Non-empty BCP 47 tag, such as `ko`, `en`, or `en-US`. Lowercase the primary subtag. No site-default fallback. |
+| `lang` | No | String | — | Non-empty BCP 47 tag, such as `ko`, `en`, or `en-US`. Lowercase the primary subtag. If omitted, i18n layouts derive it from the path or site default; otherwise generated HTML uses `und`. |
 | `description` | No | String | `""` | Optional summary. |
 | `tags` | No | List of strings | `[]` | Trim each tag, discard empty tags, and remove duplicates preserving first-seen order. |
 
@@ -84,8 +86,6 @@ lang: ko
 Place the structure configuration at `config/structure.yaml`, relative to the project root.
 
 ```yaml
-version: 1
-
 default_type: page
 
 sections:
@@ -97,14 +97,13 @@ sections:
     type: project
 ```
 
-- `version` must be `1`.
 - `default_type` is optional and defaults to `page`. It applies to root-level posts and top-level directories not listed under `sections`.
 - `sections` maps top-level source directory names to a page `type`.
 - Nested subdirectories inherit the type of their top-level section and may be added freely.
 - Built-in types:
-  - `article`: writing page, used for blog posts.
-  - `project`: project page.
-  - `page`: generic page, used for about or other fixed pages.
+  - `article`: writing page, used for blog posts. Requires metadata.
+  - `project`: project page. Requires metadata.
+  - `page`: generic page, used for about or other fixed pages. Skips metadata parsing; derive the title from the source path and use the whole file as content.
 - Section names are arbitrary; `type` must be one of the built-in types above.
 - An unknown or missing `type` is an error.
 

@@ -230,6 +230,11 @@ class MetadataValidationTests(unittest.TestCase):
             PostMetadata(title="T", lang="en", description="", tags=[]),
         )
 
+    def test_lang_is_optional(self):
+        result = self._parse_yaml("title: T\n")
+
+        self.assertEqual(result.metadata, PostMetadata(title="T", lang=""))
+
     def test_normalizes_tags(self):
         result = self._parse_yaml(
             "title: T\n"
@@ -273,7 +278,6 @@ class MetadataValidationTests(unittest.TestCase):
     def test_rejects_invalid_fields(self):
         cases = [
             ("missing title", "lang: en\n", "title"),
-            ("missing lang", "title: T\n", "lang"),
             ("empty title", 'title: "   "\nlang: en\n', "title"),
             ("empty lang", 'title: T\nlang: "   "\n', "lang"),
             ("invalid lang", "title: T\nlang: en_US\n", "lang"),

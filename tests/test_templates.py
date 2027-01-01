@@ -194,6 +194,40 @@ class TemplateGenerationTests(unittest.TestCase):
             )
             self.assertIn("<main><p>Body text.</p>", page)
 
+    def test_section_template_is_not_selected_from_metadata(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project = Path(temp_dir)
+            source = project / "content"
+            output = project / "dist"
+
+            write_template(project, "blog.html", BLOG_TEMPLATE)
+            write_template(
+                project,
+                "projects.html",
+                "<html><body>WRONG TEMPLATE</body></html>",
+            )
+            post = source / "blog" / "post.md"
+            post.parent.mkdir(parents=True)
+            post.write_text(
+                "---\n"
+                'title: "Path wins"\n'
+                "section: projects\n"
+                "type: project\n"
+                "---\n"
+                "Body.\n",
+                encoding="utf-8",
+            )
+
+            result = SiteGenerator.generate(source, output)
+
+            page = read_page(output, "blog/post")
+            self.assertIn('<html lang="und"', page)
+            self.assertIn('data-section="blog"', page)
+            self.assertNotIn("WRONG TEMPLATE", page)
+            warnings = "\n".join(result.warnings)
+            self.assertIn("unknown metadata field 'section'", warnings)
+            self.assertIn("unknown metadata field 'type'", warnings)
+
     def test_i18n_and_virtual_pages_use_section_templates(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             project = Path(temp_dir)
