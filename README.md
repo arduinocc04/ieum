@@ -54,17 +54,25 @@ ieum(이음) is:
 A manual `<section>/home/<language>.md|html` file is optional and supplies
 custom intro content for a hybrid page.
 
-- Recent posts show the latest 3 real posts by Git publication time.
+- `article` homepages show the latest 3 real posts by Git publication time and
+  minimum-cover navigation.
   Recent posts remain part of the cover universe and do not count as
   preselected cover entries.
+- `project` homepages group projects by `status`:
+  `active`, `complete`, `thinking`, then `uncategorized`.
+  Shared project settings live in `projects/<project>/config.yaml` with
+  localized `tags` and `description`. Project cards show localized
+  descriptions and tag chips; tag filtering UI is not included.
 - Cover navigation is the exact minimum set cover where a page covers itself
   and its same-language inlinks. Virtual pages are cover candidates but are
   not required to be covered.
 - Displayed inlinks are assigned through a reachable cover forest so every
   non-root real post appears in exactly one inlinks list.
 - Manual homepages can place generated blocks with
-  `<!-- ieum:recent-posts -->` and `<!-- ieum:cover-posts -->`; otherwise
-  they are appended automatically.
+  `<!-- ieum:recent-posts -->`, `<!-- ieum:cover-posts -->`, or
+  `<!-- ieum:project-groups -->`; otherwise they are appended automatically.
+- Templates receive `section_type`, `is_section_home`, `recent_posts`,
+  `cover_posts`, `project_groups`, and `all_project_tags`.
 - Generated pages expose `section_home_url` in template context.
 
 ## Server

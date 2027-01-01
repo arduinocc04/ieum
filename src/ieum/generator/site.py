@@ -41,6 +41,7 @@ from ieum.generator.i18n import (
     find_i18n_config,
     load_i18n_config,
 )
+from ieum.generator.projects import ProjectConfigLoader
 from ieum.generator.structure import (
     StructureConfig,
     find_structure_config,
@@ -139,10 +140,14 @@ class _SectionHomeData:
     section: str
     language: str
     homepage: _Page
+    section_type: str = ""
     recent: list[_HomeLink] = field(default_factory=list)
     cover: list[_HomeLink] = field(default_factory=list)
     cover_ids: set[str] = field(default_factory=set)
     inlinks_by_parent: dict[str, set[str]] = field(default_factory=dict)
+    project_groups: list[dict[str, Any]] = field(default_factory=list)
+    all_project_tags: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
 
 def _page_id_from_output_dir(output_dir: Path) -> str:
@@ -380,6 +385,24 @@ def _extract_latex_title(
             f"{source_path}: LaTeX \\title{...} must not be empty"
         )
     return title
+
+
+def _remove_latex_maketitle(source: str) -> str:
+    pattern = re.compile(
+        r"(?<!\\)\\maketitle(?![A-Za-z@])\s*(?:\{\})?"
+    )
+    lines: list[str] = []
+    for line in source.splitlines(keepends=True):
+        cleaned = pattern.sub("", line)
+        if line.strip() and not cleaned.strip():
+            if line.endswith("\r\n"):
+                cleaned = "\r\n"
+            elif line.endswith("\n"):
+                cleaned = "\n"
+            else:
+                cleaned = ""
+        lines.append(cleaned)
+    return "".join(lines)
 
 
 def _is_excluded(path: Path, excluded_dirs: tuple[Path, ...]) -> bool:
@@ -1081,15 +1104,10 @@ def _render_home_links_block(
     )
 
 
-def _inject_auto_home_blocks(
+def _inject_home_blocks(
     content_html: str,
-    recent_html: str,
-    cover_html: str,
+    blocks: list[tuple[str, str]],
 ) -> str:
-    blocks = [
-        ("<!-- ieum:recent-posts -->", recent_html),
-        ("<!-- ieum:cover-posts -->", cover_html),
-    ]
     missing_parts: list[str] = []
     for marker, block in blocks:
         if marker in content_html:
@@ -1113,6 +1131,62 @@ def _inject_auto_home_blocks(
     return content_html + separator + missing + "\n"
 
 
+def _render_project_groups_block(
+    groups: list[dict[str, Any]],
+    labels: dict[str, str],
+) -> str:
+    rendered_groups: list[str] = []
+    for group in groups:
+        projects = group.get("projects", [])
+        if not projects:
+            continue
+        cards: list[str] = []
+        for project in projects:
+            tags = project.get("tags", [])
+            tags_html = ""
+            if tags:
+                tag_items = "".join(
+                    f'<li class="project-tag">{html.escape(tag)}</li>'
+                    for tag in tags
+                )
+                tags_html = (
+                    '\n<ul class="project-tags">'
+                    f"{tag_items}</ul>"
+                )
+            description = project.get("description", "")
+            description_html = ""
+            if description:
+                description_html = (
+                    '\n<p class="project-description">'
+                    f"{html.escape(description)}</p>"
+                )
+            cards.append(
+                '<li class="project-card">\n'
+                f'<a href="{html.escape(project["url"], quote=True)}">'
+                f'{html.escape(project["title"])}</a>'
+                f"{description_html}"
+                f"{tags_html}\n"
+                "</li>"
+            )
+        heading = labels.get(group["key"], group["key"])
+        rendered_groups.append(
+            f'<section class="project-group" '
+            f'data-status="{html.escape(group["key"], quote=True)}">\n'
+            f"<h2>{html.escape(heading)}</h2>\n"
+            '<ul class="project-cards">\n'
+            + "\n".join(cards)
+            + "\n</ul>\n"
+            "</section>"
+        )
+    if not rendered_groups:
+        return ""
+    return (
+        '<div class="project-groups">\n'
+        + "\n".join(rendered_groups)
+        + "\n</div>"
+    )
+
+
 def _build_section_home_data(
     section_home_pages: dict[tuple[str, str], _Page],
     pages: dict[str, _Page],
@@ -1122,6 +1196,7 @@ def _build_section_home_data(
     out_counts: dict[str, dict[str, int]],
     structure: StructureConfig,
     i18n: Optional[I18nConfig],
+    project_configs: Optional[ProjectConfigLoader] = None,
 ) -> dict[tuple[str, str], _SectionHomeData]:
     if not section_home_pages:
         return {}
@@ -1161,6 +1236,7 @@ def _build_section_home_data(
     result: dict[tuple[str, str], _SectionHomeData] = {}
     for key in sorted(section_home_pages):
         section, language = key
+        section_type = structure.section_type(section)
         homepage = section_home_pages[key]
         real_pages = real_groups.get(key, [])
         if not real_pages:
@@ -1301,14 +1377,112 @@ def _build_section_home_data(
                 )
             )
 
+        project_groups: list[dict[str, Any]] = []
+        all_project_tags: list[str] = []
+        section_warnings: list[str] = []
+        if section_type == "project":
+            grouped_projects: dict[str, list[dict[str, Any]]] = {
+                "active": [],
+                "complete": [],
+                "thinking": [],
+                "uncategorized": [],
+            }
+            seen_tags: set[str] = set()
+            ordered_projects = sorted(
+                real_pages,
+                key=lambda page: (
+                    -(
+                        page.updated_at
+                        if page.updated_at is not None
+                        else -1.0
+                    ),
+                    -(
+                        page.published_at
+                        if page.published_at is not None
+                        else -1.0
+                    ),
+                    page.logical_id,
+                    page.title.casefold(),
+                ),
+            )
+            for page in ordered_projects:
+                project_config = (
+                    project_configs.get(page.logical_id)
+                    if project_configs is not None
+                    else None
+                )
+                status = project_config.status if project_config else ""
+                if project_config is not None:
+                    default_language = (
+                        i18n.default_language
+                        if i18n is not None
+                        else page.language
+                    )
+                    tags = project_config.tags_for(page.language)
+                    description = project_config.description_for(
+                        page.language,
+                        default_language,
+                    )
+                else:
+                    tags = list(page.metadata.tags)
+                    description = page.metadata.description
+                if status in {"active", "complete", "thinking"}:
+                    group_key = status
+                else:
+                    group_key = "uncategorized"
+                    section_warnings.append(
+                        f"{page.source_path}: project status is missing; "
+                        "placed under 'uncategorized'"
+                    )
+                grouped_projects[group_key].append(
+                    {
+                        "title": page.title,
+                        "url": relative_page_url(
+                            homepage.output_dir,
+                            page.output_dir,
+                        ),
+                        "description": description,
+                        "tags": tags,
+                        "status": group_key,
+                        "logical_id": page.logical_id,
+                        "page_id": page.page_id,
+                        "published_at": page.published_at,
+                        "updated_at": page.updated_at,
+                    }
+                )
+                for tag in tags:
+                    normalized_tag = tag.casefold()
+                    if normalized_tag in seen_tags:
+                        continue
+                    seen_tags.add(normalized_tag)
+                    all_project_tags.append(tag)
+
+            project_groups = [
+                {
+                    "key": group_key,
+                    "projects": grouped_projects[group_key],
+                }
+                for group_key in (
+                    "active",
+                    "complete",
+                    "thinking",
+                    "uncategorized",
+                )
+                if grouped_projects[group_key]
+            ]
+
         result[key] = _SectionHomeData(
             section=section,
             language=language,
             homepage=homepage,
+            section_type=section_type,
             recent=recent,
             cover=cover,
             cover_ids=selected_set,
             inlinks_by_parent=children,
+            project_groups=project_groups,
+            all_project_tags=all_project_tags,
+            warnings=section_warnings,
         )
 
     return result
@@ -1339,6 +1513,35 @@ def _section_home_url_for(
     return relative_page_url(output_dir, homepage.output_dir)
 
 
+def _page_extra_context(
+    page_id: str,
+    logical_id: str,
+    *,
+    is_section_home: bool,
+    homepage_section: Optional[str],
+    structure: Optional[StructureConfig],
+    section_home_context: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    section = homepage_section
+    if section is None and "/" in logical_id:
+        section = logical_id.split("/", 1)[0]
+    section_type = (
+        structure.section_type(section)
+        if structure is not None and section is not None
+        else ""
+    )
+    context: dict[str, Any] = {
+        "is_section_home": is_section_home,
+        "section_type": section_type,
+        "project_groups": [],
+        "all_project_tags": [],
+        "recent_posts": [],
+        "cover_posts": [],
+    }
+    context.update(section_home_context.get(page_id, {}))
+    return context
+
+
 def _render_final_page(
     title: str,
     metadata: PostMetadata,
@@ -1352,6 +1555,7 @@ def _render_final_page(
     template_manager: Optional[TemplateManager],
     source_label: str,
     section_home_url: Optional[str] = None,
+    extra_context: Optional[dict[str, Any]] = None,
 ) -> str:
     section = _section_from_logical_id(logical_id)
     if template_manager is not None:
@@ -1369,6 +1573,8 @@ def _render_final_page(
             "content": Markup(content_html),
             "inlinks": Markup(inlinks_html),
         }
+        if extra_context is not None:
+            context.update(extra_context)
         try:
             rendered = template_manager.render_if_available(
                 section, context
@@ -1456,6 +1662,14 @@ def _render_latex_posts(
                 polisher.close()
 
             main_tex_name = post.source_path.name
+            stage_main_tex = stage_post_dir / main_tex_name
+            stage_main_source = stage_main_tex.read_text(encoding="utf-8")
+            cleaned_main_source = _remove_latex_maketitle(stage_main_source)
+            if cleaned_main_source != stage_main_source:
+                stage_main_tex.write_text(
+                    cleaned_main_source,
+                    encoding="utf-8",
+                )
             _run_command(
                 [
                     "lualatex",
@@ -2239,20 +2453,84 @@ class SiteGenerator:
             for target_id, resolved in virtual_info.items()
         }
 
-        section_home_data = _build_section_home_data(
-            section_home_pages=section_home_pages,
-            pages=pages,
-            prepared_posts=prepared_posts,
-            virtual_info=virtual_info,
-            virtual_titles=virtual_titles,
-            out_counts=out_counts,
-            structure=structure,
-            i18n=i18n,
-        )
+        project_configs = ProjectConfigLoader(source_root)
+        try:
+            section_home_data = _build_section_home_data(
+                section_home_pages=section_home_pages,
+                pages=pages,
+                prepared_posts=prepared_posts,
+                virtual_info=virtual_info,
+                virtual_titles=virtual_titles,
+                out_counts=out_counts,
+                structure=structure,
+                i18n=i18n,
+                project_configs=project_configs,
+            )
+        except ValueError as exc:
+            raise GeneratorError(str(exc)) from exc
+        warnings.extend(project_configs.warnings)
         display_inlinks: dict[str, set[str]] = {}
+        section_home_context: dict[str, dict[str, Any]] = {}
         for data in section_home_data.values():
             display_inlinks.update(data.inlinks_by_parent)
+            warnings.extend(data.warnings)
             homepage = data.homepage
+            if data.section_type == "project":
+                if i18n is not None:
+                    group_labels = {
+                        "active": i18n.ui_string(
+                            homepage.language,
+                            "projects_active",
+                            "Active projects",
+                        ),
+                        "complete": i18n.ui_string(
+                            homepage.language,
+                            "projects_complete",
+                            "Complete projects",
+                        ),
+                        "thinking": i18n.ui_string(
+                            homepage.language,
+                            "projects_thinking",
+                            "Thinking projects",
+                        ),
+                        "uncategorized": i18n.ui_string(
+                            homepage.language,
+                            "projects_uncategorized",
+                            "Uncategorized",
+                        ),
+                    }
+                else:
+                    group_labels = {
+                        "active": "Active projects",
+                        "complete": "Complete projects",
+                        "thinking": "Thinking projects",
+                        "uncategorized": "Uncategorized",
+                    }
+                project_html = _render_project_groups_block(
+                    data.project_groups,
+                    group_labels,
+                )
+                blocks = [
+                    ("<!-- ieum:project-groups -->", project_html),
+                ]
+                if homepage.generated_homepage:
+                    homepage.content_html = project_html
+                elif homepage.raw_html is not None:
+                    homepage.raw_html = _inject_home_blocks(
+                        homepage.raw_html,
+                        blocks,
+                    )
+                else:
+                    homepage.content_html = _inject_home_blocks(
+                        homepage.content_html,
+                        blocks,
+                    )
+                section_home_context[homepage.page_id] = {
+                    "project_groups": data.project_groups,
+                    "all_project_tags": data.all_project_tags,
+                }
+                continue
+
             recent_ids = {entry.target_id for entry in data.recent}
             cover_entries = [
                 entry
@@ -2283,6 +2561,10 @@ class SiteGenerator:
                 cover_heading,
                 cover_entries,
             )
+            blocks = [
+                ("<!-- ieum:recent-posts -->", recent_html),
+                ("<!-- ieum:cover-posts -->", cover_html),
+            ]
             if homepage.generated_homepage:
                 homepage.content_html = "\n".join(
                     part
@@ -2290,17 +2572,34 @@ class SiteGenerator:
                     if part
                 )
             elif homepage.raw_html is not None:
-                homepage.raw_html = _inject_auto_home_blocks(
+                homepage.raw_html = _inject_home_blocks(
                     homepage.raw_html,
-                    recent_html,
-                    cover_html,
+                    blocks,
                 )
             else:
-                homepage.content_html = _inject_auto_home_blocks(
+                homepage.content_html = _inject_home_blocks(
                     homepage.content_html,
-                    recent_html,
-                    cover_html,
+                    blocks,
                 )
+            section_home_context[homepage.page_id] = {
+                "recent_posts": [
+                    {
+                        "title": entry.title,
+                        "url": entry.href,
+                        "target_id": entry.target_id,
+                        "published_at": entry.published_at,
+                    }
+                    for entry in data.recent
+                ],
+                "cover_posts": [
+                    {
+                        "title": entry.title,
+                        "url": entry.href,
+                        "target_id": entry.target_id,
+                    }
+                    for entry in cover_entries
+                ],
+            }
 
         resolved_content: dict[str, str] = {}
         for page in prepared_posts:
@@ -2369,6 +2668,14 @@ class SiteGenerator:
                         i18n=i18n,
                         section_home_pages=section_home_pages,
                     ),
+                    extra_context=_page_extra_context(
+                        page.page_id,
+                        page.logical_id,
+                        is_section_home=page.homepage_section is not None,
+                        homepage_section=page.homepage_section,
+                        structure=structure,
+                        section_home_context=section_home_context,
+                    ),
                 )
             output_path = (
                 output_root / page.output_dir / "index.html"
@@ -2422,6 +2729,14 @@ class SiteGenerator:
                     is_homepage=False,
                     i18n=i18n,
                     section_home_pages=section_home_pages,
+                ),
+                extra_context=_page_extra_context(
+                    target_id,
+                    resolved.logical_id,
+                    is_section_home=False,
+                    homepage_section=None,
+                    structure=structure,
+                    section_home_context=section_home_context,
                 ),
             )
             output_path = (
