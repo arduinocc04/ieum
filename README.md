@@ -26,3 +26,17 @@ ieum(이음) is:
   they also become linked as related pages. In this example, `otamaton` and
   `instrument` are associated with each other in both directions, even without
   an explicit `[[instrument]]` inside the `otamaton` page.
+
+## Server
+
+Build the site once at startup and serve the generated files:
+
+```sh
+python -m ieum.server --source ~/Documents/GitHub/my-page
+```
+
+Options:
+
+- `--host` defaults to `127.0.0.1`.
+- `--port` defaults to `8000`.
+- `--source` defaults to the current directory.

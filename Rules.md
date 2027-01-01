@@ -6,6 +6,7 @@
 - Write source files as UTF-8.
 - Determine page and section types from source paths and `config/structure.yaml`, never from metadata.
 - Files in sections with type `page` do not parse metadata; treat the entire file as the page body.
+- Sections with type `article` or `project` must provide a homepage under `<section>/home/` for every active language.
 - Write `title` and `description` as plain text. Do not include Markdown, LaTeX, or HTML in them.
 - Do not repeat the post title at the start of the body (`# Title` in Markdown or `\maketitle` in an HTML LaTeX post). The site template renders the title header from `title`.
 - Use only the metadata fields listed below. Unknown fields are ignored with a warning.
@@ -106,6 +107,39 @@ sections:
   - `page`: generic page, used for about or other fixed pages. Skips metadata parsing; derive the title from the source path and use the whole file as content.
 - Section names are arbitrary; `type` must be one of the built-in types above.
 - An unknown or missing `type` is an error.
+
+## Homepage
+
+Place homepage sources under `config/home/`.
+
+- Markdown (`.md`) and HTML (`.html`) homepage files are supported.
+- Homepage files are page-style and do not use metadata.
+- Markdown homepages are rendered through the normal Markdown and template pipeline.
+- HTML homepages are written directly as the generated homepage.
+- With i18n enabled, use either a language file or a language directory:
+  - `config/home/ko.md` or `config/home/ko.html` outputs `/<lang>/index.html`.
+  - `config/home/ko/<name>.md` or `config/home/ko/<name>.html` outputs `/<lang>/index.html`.
+- A language directory may contain supporting files; they are copied beside the generated homepage.
+- Each language may have exactly one homepage source. Multiple candidates or a file/directory conflict is an error.
+- Without i18n, place one `.md` or `.html` homepage file in `config/home/`; it outputs `/index.html`.
+- The `config/` directory is not treated as regular content.
+
+### Section homepages
+
+An `article` or `project` section that contains pages in a language must have a section homepage for that language under `<source>/<section>/home/`.
+
+- i18n layouts:
+  - `<section>/home/<lang>.md` or `<section>/home/<lang>.html` outputs `/<lang>/<section>/index.html`.
+  - `<section>/home/<lang>/<name>.md` or `<section>/home/<lang>/<name>.html` produces the same output.
+- Non-i18n layouts:
+  - `<section>/home/index.md` or `<section>/home/index.html` outputs `/<section>/index.html`.
+- Section homepage files are page-style and do not use metadata.
+- Markdown section homepages use the section template; HTML section homepages are written directly.
+- Supporting files beside a language-directory homepage are copied beside the generated section homepage.
+- The `home/` directory is reserved and is not treated as a normal child page.
+- Each required section/language pair may have exactly one homepage source. Conflicts are errors.
+- Empty sections do not require a homepage.
+- `page` sections do not use `home/`; their regular page already maps to the section root.
 
 ## Derived values
 

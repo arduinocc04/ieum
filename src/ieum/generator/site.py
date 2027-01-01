@@ -62,7 +62,9 @@ class GeneratedPost:
     source_path: Path
     output_path: Path
     metadata: PostMetadata
-    source_format: Literal["markdown", "latex"]
+    source_format: Literal["markdown", "latex", "html"]
+    language: str = ""
+    logical_id: str = ""
 
 
 @dataclass
@@ -78,9 +80,12 @@ class _DiscoveredPost:
     source_dir: Path
     output_dir: Path
     source_path: Path
-    source_format: Literal["markdown", "latex"]
+    source_format: Literal["markdown", "latex", "html"]
     language: Optional[str] = None
     logical_id: str = ""
+    is_homepage: bool = False
+    homepage_section: Optional[str] = None
+    assets_dir: Optional[Path] = None
 
 
 @dataclass
@@ -89,11 +94,14 @@ class _Page:
     source_dir: Path
     output_dir: Path
     source_path: Path
-    source_format: Literal["markdown", "latex"]
+    source_format: Literal["markdown", "latex", "html"]
     metadata: PostMetadata
     language: str = ""
     logical_id: str = ""
+    is_homepage: bool = False
+    assets_dir: Optional[Path] = None
     markdown_body: str = ""
+    raw_html: Optional[str] = None
     tokens: Optional[list[Any]] = None
     references: list[Reference] = field(default_factory=list)
     content_html: str = ""
@@ -116,6 +124,8 @@ def _top_level_section(
     discovered: _DiscoveredPost,
     i18n: Optional[I18nConfig],
 ) -> Optional[str]:
+    if discovered.is_homepage:
+        return None
     if discovered.source_dir == Path("."):
         return None
     if i18n is not None:
@@ -130,6 +140,8 @@ def _fallback_page_title(
     logical_id: str,
     i18n: Optional[I18nConfig],
 ) -> str:
+    if discovered.is_homepage:
+        return discovered.homepage_section or "home"
     if discovered.source_format == "markdown":
         stem = discovered.source_path.stem
         if i18n is None or stem not in i18n.languages:
@@ -153,13 +165,202 @@ def _read_unparsed_page_source(source_path: Path) -> str:
         ) from exc
 
 
-def _discover_legacy_posts(source_root: Path) -> list[_DiscoveredPost]:
+def _is_excluded(path: Path, excluded_dirs: tuple[Path, ...]) -> bool:
+    return any(
+        path == excluded or excluded in path.parents
+        for excluded in excluded_dirs
+    )
+
+
+def _find_home_dir(
+    source_root: Path,
+    config_root: Optional[Path],
+) -> Optional[Path]:
+    candidates: list[Path] = []
+    if config_root is not None:
+        candidates.append(config_root / "home")
+    candidates.extend(
+        [
+            source_root.parent / "config" / "home",
+            source_root / "config" / "home",
+            Path.cwd() / "config" / "home",
+        ]
+    )
+
+    seen: set[Path] = set()
+    for candidate in candidates:
+        resolved = candidate.resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        if resolved.is_dir():
+            return resolved
+    return None
+
+
+def _homepage_file_format(path: Path) -> Literal["markdown", "html"]:
+    return "html" if path.suffix.lower() == ".html" else "markdown"
+
+
+def _discover_home_pages(
+    home_dir: Path,
+    i18n: Optional[I18nConfig],
+    *,
+    logical_id: str = "",
+    section: Optional[str] = None,
+) -> list[_DiscoveredPost]:
+    def relative_assets_dir(path: Path) -> Optional[Path]:
+        if path.parent == home_dir:
+            return None
+        return path.parent.resolve()
+
+    def make_post(
+        source_path: Path,
+        language: Optional[str],
+        assets_dir: Optional[Path],
+    ) -> _DiscoveredPost:
+        if section is None:
+            output_dir = (
+                Path(language) if language is not None else Path(".")
+            )
+            source_dir = Path(".")
+        elif language is not None:
+            output_dir = Path(language) / Path(section)
+            source_dir = Path(section)
+        else:
+            output_dir = Path(section)
+            source_dir = Path(section)
+        return _DiscoveredPost(
+            source_dir=source_dir,
+            output_dir=output_dir,
+            source_path=source_path,
+            source_format=_homepage_file_format(source_path),
+            language=language,
+            logical_id=logical_id,
+            is_homepage=True,
+            homepage_section=section,
+            assets_dir=assets_dir,
+        )
+
+    if i18n is None:
+        if section is not None:
+            candidates = [
+                path
+                for path in (
+                    home_dir / "index.md",
+                    home_dir / "index.html",
+                )
+                if path.is_file()
+            ]
+        else:
+            candidates = sorted(
+                path
+                for path in home_dir.iterdir()
+                if path.is_file()
+                and path.suffix.lower() in {".md", ".html"}
+            )
+        if len(candidates) > 1:
+            names = ", ".join(path.name for path in candidates)
+            raise GeneratorError(
+                f"{home_dir}: multiple homepage files ({names}); use one"
+            )
+        if not candidates:
+            return []
+        source_path = candidates[0]
+        return [
+            make_post(
+                source_path,
+                None,
+                relative_assets_dir(source_path),
+            )
+        ]
+
+    languages = set(i18n.languages)
+    posts: list[_DiscoveredPost] = []
+
+    for entry in sorted(home_dir.iterdir(), key=lambda path: path.name):
+        if (
+            entry.is_file()
+            and entry.suffix.lower() in {".md", ".html"}
+            and entry.stem not in languages
+        ):
+            raise GeneratorError(
+                f"{entry}: homepage language {entry.stem!r} is not listed "
+                "in the i18n config"
+            )
+        if entry.is_dir() and entry.name not in languages:
+            nested = [
+                path
+                for path in entry.iterdir()
+                if path.is_file()
+                and path.suffix.lower() in {".md", ".html"}
+            ]
+            if nested:
+                raise GeneratorError(
+                    f"{entry}: homepage language {entry.name!r} is not "
+                    "listed in the i18n config"
+                )
+
+    for language in i18n.language_codes:
+        candidates: list[Path] = []
+        file_candidates = [
+            home_dir / f"{language}.md",
+            home_dir / f"{language}.html",
+        ]
+        candidates.extend(
+            path for path in file_candidates if path.is_file()
+        )
+
+        language_dir = home_dir / language
+        if language_dir.is_dir():
+            candidates.extend(
+                sorted(
+                    path
+                    for path in language_dir.iterdir()
+                    if path.is_file()
+                    and path.suffix.lower() in {".md", ".html"}
+                )
+            )
+
+        if len(candidates) > 1:
+            names = ", ".join(
+                path.relative_to(home_dir).as_posix()
+                for path in candidates
+            )
+            raise GeneratorError(
+                f"{home_dir}: multiple homepage files for language "
+                f"{language!r} ({names}); use one"
+            )
+        if not candidates:
+            continue
+
+        source_path = candidates[0]
+        posts.append(
+            make_post(
+                source_path,
+                language,
+                relative_assets_dir(source_path),
+            )
+        )
+
+    return posts
+
+
+def _discover_legacy_posts(
+    source_root: Path,
+    excluded_dirs: tuple[Path, ...] = (),
+) -> list[_DiscoveredPost]:
     posts: list[_DiscoveredPost] = []
 
     for dirpath, dirnames, filenames in os.walk(source_root):
         dirnames.sort()
         directory = Path(dirpath)
         source_dir = directory.relative_to(source_root)
+        dirnames[:] = [
+            name
+            for name in dirnames
+            if not _is_excluded(source_dir / name, excluded_dirs)
+        ]
 
         tex_files = sorted(
             Path(name)
@@ -221,6 +422,7 @@ def _discover_legacy_posts(source_root: Path) -> list[_DiscoveredPost]:
 def _discover_i18n_posts(
     source_root: Path,
     i18n: I18nConfig,
+    excluded_dirs: tuple[Path, ...] = (),
 ) -> list[_DiscoveredPost]:
     posts: list[_DiscoveredPost] = []
     languages = set(i18n.languages)
@@ -252,11 +454,15 @@ def _discover_i18n_posts(
         )
 
     def visit(directory: Path, rel_dir: Path) -> None:
+        if _is_excluded(rel_dir, excluded_dirs):
+            return
         entries = sorted(directory.iterdir(), key=lambda path: path.name)
         subdirs = [path for path in entries if path.is_dir()]
         files = [path for path in entries if path.is_file()]
 
         for subdir in subdirs:
+            if _is_excluded(rel_dir / subdir.name, excluded_dirs):
+                continue
             if subdir.name not in languages:
                 continue
 
@@ -318,6 +524,8 @@ def _discover_i18n_posts(
                 )
 
         for subdir in subdirs:
+            if _is_excluded(rel_dir / subdir.name, excluded_dirs):
+                continue
             if subdir.name not in languages:
                 visit(subdir, rel_dir / subdir.name)
 
@@ -381,12 +589,21 @@ def _discover_i18n_posts(
     return posts
 
 
-def _find_source_images(source_root: Path) -> list[Path]:
+def _find_source_images(
+    source_root: Path,
+    excluded_dirs: tuple[Path, ...] = (),
+) -> list[Path]:
     images: list[Path] = []
 
     for dirpath, dirnames, filenames in os.walk(source_root):
         dirnames.sort()
         directory = Path(dirpath)
+        relative_dir = directory.relative_to(source_root)
+        dirnames[:] = [
+            name
+            for name in dirnames
+            if not _is_excluded(relative_dir / name, excluded_dirs)
+        ]
         for name in sorted(filenames):
             path = directory / name
             if path.suffix.lower() in IMAGE_SUFFIXES:
@@ -997,20 +1214,95 @@ class SiteGenerator:
             else None
         )
 
+        config_root: Optional[Path] = None
+        if config_path is not None:
+            config_root = config_path.parent
+        elif structure_path is not None:
+            config_root = structure_path.parent
+        elif template_dir is not None:
+            config_root = template_dir.parent
+
+        home_dir = _find_home_dir(source_root, config_root)
+        if home_dir is not None:
+            config_root = home_dir.parent
+
+        excluded_dirs: list[Path] = []
+        relative_config: Optional[Path] = None
+        if config_root is not None:
+            try:
+                relative_config = config_root.relative_to(source_root)
+            except ValueError:
+                pass
+            else:
+                if relative_config == Path("."):
+                    relative_config = None
+                else:
+                    excluded_dirs.append(relative_config)
+
+        section_home_names: list[str] = []
+        if structure is not None:
+            section_names = set(structure.sections)
+            for entry in source_root.iterdir():
+                if (
+                    not entry.is_dir()
+                    or entry.name.startswith(".")
+                    or (
+                        relative_config is not None
+                        and entry.resolve() == config_root
+                    )
+                ):
+                    continue
+                if entry.name not in section_names:
+                    section_names.add(entry.name)
+
+            section_home_names = sorted(
+                name
+                for name in section_names
+                if structure.section_type(name) in {"article", "project"}
+            )
+            excluded_dirs.extend(
+                Path(name) / "home" for name in section_home_names
+            )
+        excluded = tuple(excluded_dirs)
+
         discovered_posts = (
-            _discover_i18n_posts(source_root, i18n)
+            _discover_i18n_posts(source_root, i18n, excluded)
             if i18n is not None
-            else _discover_legacy_posts(source_root)
+            else _discover_legacy_posts(source_root, excluded)
+        )
+        if home_dir is not None:
+            discovered_posts.extend(
+                _discover_home_pages(home_dir, i18n)
+            )
+        for section_name in section_home_names:
+            section_home_dir = source_root / section_name / "home"
+            if not section_home_dir.is_dir():
+                continue
+            discovered_posts.extend(
+                _discover_home_pages(
+                    section_home_dir,
+                    i18n,
+                    logical_id=section_name,
+                    section=section_name,
+                )
+            )
+        discovered_posts.sort(
+            key=lambda post: (
+                post.output_dir.as_posix(),
+                post.source_path.as_posix(),
+            )
         )
         warnings: list[str] = []
         pages: dict[str, _Page] = {}
         prepared_posts: list[_Page] = []
+        active_section_languages: set[tuple[str, str]] = set()
+        section_home_languages: set[tuple[str, str]] = set()
 
         for discovered in discovered_posts:
             section = _top_level_section(discovered, i18n)
             section_type = (
                 structure.section_type(section)
-                if structure is not None
+                if structure is not None and not discovered.is_homepage
                 else None
             )
             logical_id = (
@@ -1022,7 +1314,8 @@ class SiteGenerator:
                 )
             )
 
-            if section_type == "page":
+            raw_html: Optional[str] = None
+            if discovered.is_homepage or section_type == "page":
                 source = _read_unparsed_page_source(discovered.source_path)
                 metadata = PostMetadata(
                     title=_fallback_page_title(
@@ -1032,9 +1325,15 @@ class SiteGenerator:
                     ),
                     lang="",
                 )
-                markdown_body = (
-                    source if discovered.source_format == "markdown" else ""
-                )
+                if discovered.source_format == "html":
+                    raw_html = source
+                    markdown_body = ""
+                else:
+                    markdown_body = (
+                        source
+                        if discovered.source_format == "markdown"
+                        else ""
+                    )
             else:
                 read_result = MetadataReader.read_file(
                     discovered.source_path
@@ -1077,6 +1376,27 @@ class SiteGenerator:
                     else Path(language)
                 )
 
+            homepage_requirement_language = (
+                language if i18n is not None else "und"
+            )
+            if discovered.homepage_section is not None:
+                section_home_languages.add(
+                    (
+                        discovered.homepage_section,
+                        homepage_requirement_language,
+                    )
+                )
+            elif structure is not None:
+                source_section = _top_level_section(discovered, i18n)
+                if (
+                    source_section is not None
+                    and structure.section_type(source_section)
+                    in {"article", "project"}
+                ):
+                    active_section_languages.add(
+                        (source_section, homepage_requirement_language)
+                    )
+
             page_id = _page_id_from_output_dir(output_dir)
             page = _Page(
                 page_id=page_id,
@@ -1087,10 +1407,37 @@ class SiteGenerator:
                 metadata=metadata,
                 language=language,
                 logical_id=logical_id,
+                is_homepage=discovered.is_homepage,
+                assets_dir=discovered.assets_dir,
                 markdown_body=markdown_body,
+                raw_html=raw_html,
             )
             pages[page_id] = page
             prepared_posts.append(page)
+
+        missing_section_homes = sorted(
+            active_section_languages - section_home_languages
+        )
+        if missing_section_homes:
+            section_name, language = missing_section_homes[0]
+            home_dir = source_root / section_name / "home"
+            if i18n is None:
+                expected = (
+                    f"{home_dir / 'index.md'} or "
+                    f"{home_dir / 'index.html'}"
+                )
+            else:
+                expected = (
+                    f"{home_dir / f'{language}.md'}, "
+                    f"{home_dir / f'{language}.html'}, or "
+                    f"{home_dir / language}/<name>.md|html"
+                )
+            section_type = structure.section_type(section_name)
+            raise GeneratorError(
+                f"{source_root / section_name}: section type "
+                f"{section_type!r} requires a homepage for language "
+                f"{language!r}; expected {expected}"
+            )
 
         prepared_posts.sort(
             key=lambda page: (
@@ -1130,8 +1477,10 @@ class SiteGenerator:
                 section_index = build_section_index(tokenized, "markdown")
                 page.content_html = section_index.html
                 page.section_index = section_index
-            else:
+            elif page.source_format == "latex":
                 latex_posts.append(page)
+            else:
+                page.content_html = page.raw_html or ""
 
         _detect_embed_cycles(pages, i18n)
 
@@ -1186,25 +1535,28 @@ class SiteGenerator:
             prepared_posts,
             key=lambda page: page.output_dir.as_posix(),
         ):
-            inlinks_html = _build_inlinks_html(
-                page.page_id,
-                page.output_dir,
-                pages,
-                out_counts,
-                i18n,
-                page.language,
-            )
-            page_html = _render_final_page(
-                page.metadata,
-                resolved_content[page.page_id],
-                inlinks_html,
-                language=page.language,
-                logical_id=page.logical_id,
-                page_id=page.page_id,
-                is_virtual=False,
-                template_manager=template_manager,
-                source_label=str(page.source_path),
-            )
+            if page.raw_html is not None:
+                page_html = page.raw_html
+            else:
+                inlinks_html = _build_inlinks_html(
+                    page.page_id,
+                    page.output_dir,
+                    pages,
+                    out_counts,
+                    i18n,
+                    page.language,
+                )
+                page_html = _render_final_page(
+                    page.metadata,
+                    resolved_content[page.page_id],
+                    inlinks_html,
+                    language=page.language,
+                    logical_id=page.logical_id,
+                    page_id=page.page_id,
+                    is_virtual=False,
+                    template_manager=template_manager,
+                    source_label=str(page.source_path),
+                )
             output_path = (
                 output_root / page.output_dir / "index.html"
             )
@@ -1257,6 +1609,8 @@ class SiteGenerator:
                     output_path=output_path,
                     metadata=page.metadata,
                     source_format=page.source_format,
+                    language=page.language,
+                    logical_id=page.logical_id,
                 )
             )
 
@@ -1266,7 +1620,7 @@ class SiteGenerator:
             output_path.write_text(page_html, encoding="utf-8")
             virtual_page_paths.append(output_path)
 
-        source_images = _find_source_images(source_root)
+        source_images = _find_source_images(source_root, excluded)
         copied_images: dict[Path, None] = {}
         for source_image in source_images:
             relative_image = source_image.relative_to(source_root)
@@ -1278,6 +1632,8 @@ class SiteGenerator:
         # Pages that move into a filename-based subdirectory also need their
         # source-directory images beside the generated index.html.
         for page in prepared_posts:
+            if page.is_homepage:
+                continue
             if page.output_dir == page.source_dir:
                 continue
             page_source_dir = source_root / page.source_dir
@@ -1288,6 +1644,20 @@ class SiteGenerator:
                 )
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source_image, destination)
+                copied_images[destination] = None
+
+        for page in prepared_posts:
+            if page.assets_dir is None:
+                continue
+            for asset in sorted(page.assets_dir.rglob("*")):
+                if not asset.is_file() or asset == page.source_path:
+                    continue
+                relative_asset = asset.relative_to(page.assets_dir)
+                destination = (
+                    output_root / page.output_dir / relative_asset
+                )
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(asset, destination)
                 copied_images[destination] = None
 
         for relative_image, image_bytes in sorted(
