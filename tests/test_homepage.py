@@ -85,7 +85,7 @@ class HomepageGenerationTests(unittest.TestCase):
             post = project / "blog" / "post.md"
             post.parent.mkdir(parents=True)
             post.write_text(
-                "---\ntitle: Post\nlang: ko\n---\nBody.\n",
+                "---\nlang: ko\n---\n# Post\n\nBody.\n",
                 encoding="utf-8",
             )
             with tempfile.TemporaryDirectory() as output_dir:
@@ -175,7 +175,7 @@ class HomepageGenerationTests(unittest.TestCase):
             source = project / "content"
             source.mkdir()
             (source / "ko.md").write_text(
-                "---\ntitle: Root\nlang: ko\n---\nBody.\n",
+                "---\nlang: ko\n---\n# Root\n\nBody.\n",
                 encoding="utf-8",
             )
             home = project / "config" / "home"
@@ -208,7 +208,7 @@ class HomepageGenerationTests(unittest.TestCase):
             blog_post = source / "blog" / "post.md"
             blog_post.parent.mkdir(parents=True)
             blog_post.write_text(
-                "---\ntitle: Post\nlang: ko\n---\nBody.\n",
+                "---\nlang: ko\n---\n# Post\n\nBody.\n",
                 encoding="utf-8",
             )
             blog_home = source / "blog" / "home"
@@ -221,7 +221,7 @@ class HomepageGenerationTests(unittest.TestCase):
             project_page = source / "projects" / "app" / "en.md"
             project_page.parent.mkdir(parents=True)
             project_page.write_text(
-                "---\ntitle: App\n---\nProject body.\n",
+                "---\n---\n# App\n\nProject body.\n",
                 encoding="utf-8",
             )
             project_home = source / "projects" / "home" / "en"
@@ -286,7 +286,7 @@ class HomepageGenerationTests(unittest.TestCase):
             post = source / "blog" / "post.md"
             post.parent.mkdir(parents=True)
             post.write_text(
-                "---\ntitle: Post\nlang: ko\n---\nBody.\n",
+                "---\nlang: ko\n---\n# Post\n\nBody.\n",
                 encoding="utf-8",
             )
 
@@ -311,7 +311,7 @@ class HomepageGenerationTests(unittest.TestCase):
             post = source / "blog" / "post.md"
             post.parent.mkdir(parents=True)
             post.write_text(
-                "---\ntitle: Post\nlang: ko\n---\nBody.\n",
+                "---\nlang: ko\n---\n# Post\n\nBody.\n",
                 encoding="utf-8",
             )
             home = source / "blog" / "home"
@@ -343,7 +343,7 @@ class HomepageGenerationTests(unittest.TestCase):
             post = source / "blog" / "post.md"
             post.parent.mkdir(parents=True)
             post.write_text(
-                "---\ntitle: Post\nlang: en\n---\nBody.\n",
+                "---\nlang: en\n---\n# Post\n\nBody.\n",
                 encoding="utf-8",
             )
             home = source / "blog" / "home"

@@ -27,11 +27,12 @@ def write_markdown(
 ) -> Path:
     path = source_root / relative_path
     path.parent.mkdir(parents=True, exist_ok=True)
+    escaped_title = title.replace("<", "\\<").replace(">", "\\>")
     path.write_text(
         "---\n"
-        f"title: {json.dumps(title)}\n"
         "lang: en\n"
         "---\n\n"
+        f"# {escaped_title}\n\n"
         f"{body}\n",
         encoding="utf-8",
     )
@@ -562,10 +563,10 @@ class LatexLinkIntegrationTests(unittest.TestCase):
 
             main_tex_source = (
                 "% ieum:metadata\n"
-                "% title: App Project\n"
                 "% lang: en\n"
                 "% ieum:end\n"
                 "\\documentclass{article}\n"
+                "\\title{App Project}\n"
                 "\\usepackage{graphicx}\n"
                 "\\begin{document}\n"
                 "\\section{Introduction}\n"

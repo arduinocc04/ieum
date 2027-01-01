@@ -6,7 +6,7 @@ from typing import Any, Literal, Optional, Union
 import yaml
 
 
-_ALLOWED_FIELDS = frozenset({"title", "description", "tags", "lang"})
+_ALLOWED_FIELDS = frozenset({"description", "tags", "lang"})
 _LANG_PATTERN = re.compile(r"^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$")
 _TEX_METADATA_START = "% ieum:metadata"
 _TEX_METADATA_END = "% ieum:end"
@@ -14,7 +14,6 @@ _TEX_METADATA_END = "% ieum:end"
 
 @dataclass
 class PostMetadata:
-    title: str
     lang: str = ""
     description: str = ""
     tags: list[str] = field(default_factory=list)
@@ -29,7 +28,7 @@ class MetadataReadResult:
 
 
 class MetadataError(ValueError):
-    """Raised when source metadata is missing or invalid."""
+    """Raised when source metadata is invalid."""
 
 
 def _strip_line_ending(line: str) -> str:
@@ -58,6 +57,8 @@ def _parse_and_validate_yaml(
             f"{source_path}: invalid metadata YAML: {exc}"
         ) from exc
 
+    if data is None and not raw_yaml.strip():
+        data = {}
     if not isinstance(data, dict):
         raise MetadataError(
             f"{source_path}: metadata must be a YAML mapping, "
@@ -69,14 +70,6 @@ def _parse_and_validate_yaml(
         for key in data
         if key not in _ALLOWED_FIELDS
     ]
-
-    if "title" not in data:
-        raise _field_error(source_path, "title", "is required")
-    title: Any = data["title"]
-    if not isinstance(title, str):
-        raise _field_error(source_path, "title", "must be a string")
-    if not title.strip():
-        raise _field_error(source_path, "title", "must not be empty")
 
     normalized_lang = ""
     if "lang" not in data:
@@ -119,7 +112,6 @@ def _parse_and_validate_yaml(
 
     return (
         PostMetadata(
-            title=title,
             lang=normalized_lang,
             description=description,
             tags=tags,
@@ -175,9 +167,13 @@ class MetadataReader:
         lines = source.splitlines(keepends=True)
 
         if not lines or _strip_line_ending(lines[0]) != "---":
-            raise MetadataError(
-                f"{path_label}: missing Markdown metadata front matter "
-                "(expected first line to be '---')"
+            if require_lang:
+                raise _field_error(path_label, "lang", "is required")
+            return MetadataReadResult(
+                metadata=PostMetadata(),
+                body=source,
+                source_format="markdown",
+                warnings=[],
             )
 
         end_index: Optional[int] = None
@@ -255,9 +251,13 @@ class MetadataReader:
                         f"{path_label}:{index + 1}: LaTeX metadata block "
                         "must appear before \\documentclass"
                     )
-            raise MetadataError(
-                f"{path_label}: missing LaTeX metadata block "
-                f"(expected '{_TEX_METADATA_START}')"
+            if require_lang:
+                raise _field_error(path_label, "lang", "is required")
+            return MetadataReadResult(
+                metadata=PostMetadata(),
+                body=source,
+                source_format="latex",
+                warnings=[],
             )
 
         if end_index is None:

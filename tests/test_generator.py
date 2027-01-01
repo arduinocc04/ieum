@@ -26,12 +26,13 @@ class MarkdownGenerationTests(unittest.TestCase):
             post_path = post_dir / "post.md"
             post_path.write_text(
                 "---\n"
-                'title: "<Post> & Title"\n'
                 'description: \'A "quoted" description\'\n'
                 "tags: [blog, test]\n"
                 "lang: ko\n"
                 "unknown_key: ignored\n"
                 "---\n"
+                "\n"
+                "# \\<Post\\> & Title\n"
                 "\n"
                 "## Section\n"
                 "\n"
@@ -93,10 +94,10 @@ class MarkdownGenerationTests(unittest.TestCase):
                 (output / "post-a" / "post" / "index.html").resolve(),
             )
             self.assertEqual(generated.source_format, "markdown")
+            self.assertEqual(generated.title, "<Post> & Title")
             self.assertEqual(
                 generated.metadata,
                 PostMetadata(
-                    title="<Post> & Title",
                     lang="ko",
                     description='A "quoted" description',
                     tags=["blog", "test"],
@@ -126,13 +127,13 @@ class MarkdownGenerationTests(unittest.TestCase):
             output = root / "output"
             source.mkdir()
             (source / "post.md").write_text(
-                "---\ntitle: Root\nlang: en\n---\nRoot body\n",
+                "---\nlang: en\n---\n# Root\n\nRoot body\n",
                 encoding="utf-8",
             )
             nested = source / "nested" / "post"
             nested.mkdir(parents=True)
             (nested / "nested.md").write_text(
-                "---\ntitle: Nested\nlang: en\n---\nNested body\n",
+                "---\nlang: en\n---\n# Nested\n\nNested body\n",
                 encoding="utf-8",
             )
 
@@ -172,11 +173,11 @@ class GeneratorValidationTests(unittest.TestCase):
             notes = source / "notes"
             notes.mkdir(parents=True)
             (notes / "first.md").write_text(
-                "---\ntitle: First\nlang: en\n---\nFirst body\n",
+                "---\nlang: en\n---\n# First\n\nFirst body\n",
                 encoding="utf-8",
             )
             (notes / "second.md").write_text(
-                "---\ntitle: Second\nlang: en\n---\nSecond body\n",
+                "---\nlang: en\n---\n# Second\n\nSecond body\n",
                 encoding="utf-8",
             )
             (notes / "diagram.svg").write_text(
@@ -216,7 +217,7 @@ class GeneratorValidationTests(unittest.TestCase):
             source = root / "source"
             source.mkdir()
             (source / "post.md").write_text(
-                "---\ntitle: A\nlang: en\n---\n", encoding="utf-8"
+                "---\nlang: en\n---\n# A\n", encoding="utf-8"
             )
             tex_dir = source / "post"
             tex_dir.mkdir()
@@ -269,7 +270,7 @@ class GeneratorValidationTests(unittest.TestCase):
             source = root / "source"
             source.mkdir()
             (source / "post.md").write_text(
-                "---\ntitle: No language\n---\nbody\n",
+                "---\n---\n# No language\n\nbody\n",
                 encoding="utf-8",
             )
             output = root / "output"
@@ -295,7 +296,7 @@ class GeneratorValidationTests(unittest.TestCase):
                 "\\section{Two}\n", encoding="utf-8"
             )
             (fragments / "post.md").write_text(
-                "---\ntitle: Markdown\nlang: en\n---\nMarkdown body\n",
+                "---\nlang: en\n---\n# Markdown\n\nMarkdown body\n",
                 encoding="utf-8",
             )
 
@@ -326,12 +327,12 @@ class LatexGenerationTests(unittest.TestCase):
             main_tex = post_dir / "main.tex"
             main_tex_source = (
                 "% ieum:metadata\n"
-                '% title: "LaTeX & Post"\n'
                 '% description: "From LaTeX"\n'
                 "% tags: [latex]\n"
                 "% lang: en\n"
                 "% ieum:end\n"
                 "\\documentclass{oblivoir}\n"
+                "\\title{LaTeX \\& Post}\n"
                 "\\usepackage{graphicx}\n"
                 "\\begin{document}\n"
                 "\\section{Introduction}\n"
@@ -345,7 +346,7 @@ class LatexGenerationTests(unittest.TestCase):
             dot_png.write_bytes(PNG_BYTES)
             companion = post_dir / "companion.md"
             companion.write_text(
-                "---\ntitle: Companion\nlang: en\n---\nCompanion body\n",
+                "---\nlang: en\n---\n# Companion\n\nCompanion body\n",
                 encoding="utf-8",
             )
             source_entries_before = {
@@ -400,10 +401,10 @@ class LatexGenerationTests(unittest.TestCase):
             main_tex = post_dir / "main.tex"
             main_tex_source = (
                 "% ieum:metadata\n"
-                "% title: Article Post\n"
                 "% lang: en\n"
                 "% ieum:end\n"
                 "\\documentclass{article}\n"
+                "\\title{Article Post}\n"
                 "\\usepackage{graphicx}\n"
                 "\\begin{document}\n"
                 "\\section{Overview}\n"
@@ -448,10 +449,10 @@ class LatexGenerationTests(unittest.TestCase):
             article_tex = post_dir / "article.tex"
             article_source = (
                 "% ieum:metadata\n"
-                "% title: Single TeX\n"
                 "% lang: en\n"
                 "% ieum:end\n"
                 "\\documentclass{article}\n"
+                "\\title{Single TeX}\n"
                 "\\usepackage{graphicx}\n"
                 "\\begin{document}\n"
                 "Hello from a single non-main TeX file.\n"

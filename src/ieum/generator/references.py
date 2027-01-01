@@ -271,19 +271,21 @@ def create_markdown_parser() -> MarkdownIt:
     return md
 
 
-def parse_markdown_with_references(
-    md: MarkdownIt, source: str
-) -> tuple[list[Any], list[Reference]]:
-    tokens = md.parse(source, {})
+def collect_markdown_references(tokens: list[Any]) -> list[Reference]:
     references: list[Reference] = []
-
     for token in tokens:
         children = token.children or []
         for child in children:
             if child.type in ("wiki_link", "wiki_embed"):
                 references.append(child.meta["reference"])
+    return references
 
-    return tokens, references
+
+def parse_markdown_with_references(
+    md: MarkdownIt, source: str
+) -> tuple[list[Any], list[Reference]]:
+    tokens = md.parse(source, {})
+    return tokens, collect_markdown_references(tokens)
 
 
 def render_markdown_tokens(

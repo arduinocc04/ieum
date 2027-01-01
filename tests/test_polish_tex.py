@@ -21,7 +21,6 @@ class PolisherTests(unittest.TestCase):
     def test_non_oblivoir_inserts_lwarp_after_documentclass(self):
         source = (
             "% ieum:metadata\n"
-            "% title: Article\n"
             "% lang: en\n"
             "% ieum:end\n"
             "\\documentclass[12pt]{article}\n"
@@ -83,7 +82,6 @@ class PolisherTests(unittest.TestCase):
     def test_missing_documentclass_does_not_insert_lwarp(self):
         source = (
             "% ieum:metadata\n"
-            "% title: Fragment\n"
             "% lang: en\n"
             "% ieum:end\n"
             "\\section{Included}\n"

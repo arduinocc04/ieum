@@ -7,22 +7,31 @@
 - Determine page and section types from source paths and `config/structure.yaml`, never from metadata.
 - Files in sections with type `page` do not parse metadata; treat the entire file as the page body.
 - Sections with type `article` or `project` must provide a homepage under `<section>/home/` for every active language.
-- Write `title` and `description` as plain text. Do not include Markdown, LaTeX, or HTML in them.
-- Do not repeat the post title at the start of the body (`# Title` in Markdown or `\maketitle` in an HTML LaTeX post). The site template renders the title header from `title`.
+- Write `description` as plain text. Do not include Markdown, LaTeX, or HTML in it.
 - Use only the metadata fields listed below. Unknown fields are ignored with a warning.
 - Do not add `date`, `updated`, or `slug` fields.
+
+## Titles
+
+Do not put titles in metadata.
+
+- Markdown titles come from the first level-1 heading (`# ...`).
+- The title heading is removed from the rendered body; the template renders the single title header.
+- Level-1 headings inside fenced code blocks are ignored.
+- Inline formatting is converted to plain text for the title.
+- LaTeX titles come from `\title{...}` in the preamble.
+- Do not include `\maketitle`; the template renders the title header.
+- Non-page pages require a title. `page` pages and homepages use their path-based fallback title only when no title heading or `\title{...}` is present.
 
 ## Metadata
 
 | Field | Required | Type | Default | Rules |
 | --- | --- | --- | --- | --- |
-| `title` | Yes | String | — | Non-empty. |
 | `lang` | No | String | — | Non-empty BCP 47 tag, such as `ko`, `en`, or `en-US`. Lowercase the primary subtag. If omitted, i18n layouts derive it from the path or site default; otherwise generated HTML uses `und`. |
 | `description` | No | String | `""` | Optional summary. |
 | `tags` | No | List of strings | `[]` | Trim each tag, discard empty tags, and remove duplicates preserving first-seen order. |
 
 ```yaml
-title: "이음으로 블로그 쓰기"
 description: "Markdown과 LaTeX 메타데이터를 하나의 규칙으로 관리한다."
 tags: [blog, latex]
 lang: ko
@@ -32,30 +41,30 @@ lang: ko
 
 ```markdown
 ---
-title: "이음으로 블로그 쓰기"
 description: "Markdown과 LaTeX 메타데이터를 하나의 규칙으로 관리한다."
 tags: [blog, latex]
 lang: ko
 ---
 
+# 이음으로 블로그 쓰기
+
 본문은 여기부터 시작합니다.
 ```
 
-- The first line of the file must be exactly `---`.
-- Close the block with the next line that is exactly `---`.
-- A complete metadata block is required.
-- Everything after the closing `---` is the post body.
+- The metadata block is optional.
+- If the first line is not exactly `---`, the whole file is the body and metadata is empty.
+- If the first line is `---`, close the block with the next line that is exactly `---`.
 
 ### LaTeX metadata
 
 ```latex
 % ieum:metadata
-% title: "이음으로 블로그 쓰기"
 % description: "Markdown과 LaTeX 메타데이터를 하나의 규칙으로 관리한다."
 % tags: [blog, latex]
 % lang: ko
 % ieum:end
 \documentclass{oblivoir}
+\title{이음으로 블로그 쓰기}
 
 \begin{document}
 \section{시작}
@@ -63,9 +72,10 @@ lang: ko
 \end{document}
 ```
 
-- Place the block before `\documentclass` in the main `.tex` file.
+- The metadata block is optional.
+- If present, place the block before `\documentclass` in the main `.tex` file.
 - Use the exact marker lines `% ieum:metadata` and `% ieum:end`.
-- A main file must contain exactly one complete metadata block.
+- If present, a main file must contain exactly one complete metadata block.
 - Every line between the markers must start with `%` after optional leading whitespace.
 - Do not put metadata in included subfiles (`\input` or `\include`).
 - Do not use `\begin{comment}` for metadata.
@@ -102,8 +112,8 @@ sections:
 - `sections` maps top-level source directory names to a page `type`.
 - Nested subdirectories inherit the type of their top-level section and may be added freely.
 - Built-in types:
-  - `article`: writing page, used for blog posts. Requires metadata.
-  - `project`: project page. Requires metadata.
+  - `article`: writing page, used for blog posts. Requires a content-derived title and a section homepage.
+  - `project`: project page. Requires a content-derived title and a section homepage.
   - `page`: generic page, used for about or other fixed pages. Skips metadata parsing; derive the title from the source path and use the whole file as content.
 - Section names are arbitrary; `type` must be one of the built-in types above.
 - An unknown or missing `type` is an error.

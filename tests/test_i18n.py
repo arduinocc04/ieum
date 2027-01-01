@@ -55,11 +55,10 @@ def write_markdown(
     path = source_root / relative_path
     path.parent.mkdir(parents=True, exist_ok=True)
     lang_line = f"lang: {lang}\n" if lang is not None else ""
+    metadata = f"---\n{lang_line}---\n\n" if lang_line else ""
     path.write_text(
-        "---\n"
-        f"title: {json.dumps(title)}\n"
-        f"{lang_line}"
-        "---\n\n"
+        f"{metadata}"
+        f"# {title}\n\n"
         f"{body}\n",
         encoding="utf-8",
     )
@@ -470,9 +469,9 @@ class I18nLatexIntegrationTests(unittest.TestCase):
 
             (app_dir / "main.tex").write_text(
                 "% ieum:metadata\n"
-                "% title: 앱 프로젝트\n"
                 "% ieum:end\n"
                 "\\documentclass{article}\n"
+                "\\title{앱 프로젝트}\n"
                 "\\begin{document}\n"
                 "\\section{소개}\n"
                 "LaTeX project body.\n"

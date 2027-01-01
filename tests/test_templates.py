@@ -58,10 +58,10 @@ def write_markdown(
     )
     path.write_text(
         "---\n"
-        f"title: {json.dumps(title)}\n"
         f"{description_line}"
         f"lang: {lang}\n"
         "---\n\n"
+        f"# {title}\n\n"
         f"{body}\n",
         encoding="utf-8",
     )
@@ -210,10 +210,11 @@ class TemplateGenerationTests(unittest.TestCase):
             post.parent.mkdir(parents=True)
             post.write_text(
                 "---\n"
-                'title: "Path wins"\n'
                 "section: projects\n"
                 "type: project\n"
                 "---\n"
+                "# Path wins\n"
+                "\n"
                 "Body.\n",
                 encoding="utf-8",
             )
