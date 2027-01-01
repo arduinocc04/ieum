@@ -253,7 +253,7 @@ class GeneratorValidationTests(unittest.TestCase):
             source = root / "source"
             source.mkdir()
             (source / "post.md").write_text(
-                "---\ntitle: Missing language\n---\nbody\n",
+                "---\nlang: en\n---\nbody\n",
                 encoding="utf-8",
             )
             output = root / "output"
@@ -262,6 +262,25 @@ class GeneratorValidationTests(unittest.TestCase):
                 SiteGenerator.generate(source, output)
 
             self.assertFalse(output.exists())
+
+    def test_omitted_lang_uses_und(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source"
+            source.mkdir()
+            (source / "post.md").write_text(
+                "---\ntitle: No language\n---\nbody\n",
+                encoding="utf-8",
+            )
+            output = root / "output"
+
+            result = SiteGenerator.generate(source, output)
+
+            page = (output / "post" / "index.html").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn('<html lang="und">', page)
+            self.assertEqual(result.posts[0].metadata.lang, "und")
 
     def test_multiple_non_main_tex_files_are_not_treated_as_posts(self):
         with tempfile.TemporaryDirectory() as temp_dir:

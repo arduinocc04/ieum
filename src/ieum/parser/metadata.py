@@ -15,7 +15,7 @@ _TEX_METADATA_END = "% ieum:end"
 @dataclass
 class PostMetadata:
     title: str
-    lang: str
+    lang: str = ""
     description: str = ""
     tags: list[str] = field(default_factory=list)
 
@@ -49,7 +49,7 @@ def _field_error(source_path: str, field_name: str, message: str) -> MetadataErr
 def _parse_and_validate_yaml(
     raw_yaml: str,
     source_path: str,
-    require_lang: bool = True,
+    require_lang: bool = False,
 ) -> tuple[PostMetadata, list[str]]:
     try:
         data = yaml.safe_load(raw_yaml)
@@ -133,7 +133,7 @@ class MetadataReader:
     def read_file(
         filename: Union[str, Path],
         *,
-        require_lang: bool = True,
+        require_lang: bool = False,
     ) -> MetadataReadResult:
         path = Path(filename)
         source_path = str(path)
@@ -169,7 +169,7 @@ class MetadataReader:
         source: str,
         source_path: Union[str, Path] = "<markdown>",
         *,
-        require_lang: bool = True,
+        require_lang: bool = False,
     ) -> MetadataReadResult:
         path_label = str(source_path)
         lines = source.splitlines(keepends=True)
@@ -211,7 +211,7 @@ class MetadataReader:
         source: str,
         source_path: Union[str, Path] = "<latex>",
         *,
-        require_lang: bool = True,
+        require_lang: bool = False,
     ) -> MetadataReadResult:
         path_label = str(source_path)
         lines = source.splitlines(keepends=True)

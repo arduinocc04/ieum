@@ -37,6 +37,11 @@ from ieum.generator.i18n import (
     find_i18n_config,
     load_i18n_config,
 )
+from ieum.generator.structure import (
+    StructureConfig,
+    find_structure_config,
+    load_structure_config,
+)
 from ieum.parser import MetadataError, MetadataReader, PostMetadata
 
 
@@ -105,6 +110,47 @@ class _ResolvedReference:
 def _page_id_from_output_dir(output_dir: Path) -> str:
     value = output_dir.as_posix()
     return "" if value == "." else value
+
+
+def _top_level_section(
+    discovered: _DiscoveredPost,
+    i18n: Optional[I18nConfig],
+) -> Optional[str]:
+    if discovered.source_dir == Path("."):
+        return None
+    if i18n is not None:
+        if not discovered.logical_id:
+            return None
+        return discovered.logical_id.split("/", 1)[0]
+    return discovered.source_dir.parts[0]
+
+
+def _fallback_page_title(
+    discovered: _DiscoveredPost,
+    logical_id: str,
+    i18n: Optional[I18nConfig],
+) -> str:
+    if discovered.source_format == "markdown":
+        stem = discovered.source_path.stem
+        if i18n is None or stem not in i18n.languages:
+            return stem
+    if logical_id:
+        return logical_id.rsplit("/", 1)[-1]
+    if (
+        discovered.source_format == "latex"
+        and discovered.source_path.name == "main.tex"
+    ):
+        return discovered.source_path.parent.name or "main"
+    return discovered.source_path.stem
+
+
+def _read_unparsed_page_source(source_path: Path) -> str:
+    try:
+        return source_path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise MetadataError(
+            f"{source_path}: file is not valid UTF-8: {exc}"
+        ) from exc
 
 
 def _discover_legacy_posts(source_root: Path) -> list[_DiscoveredPost]:
@@ -936,6 +982,14 @@ class SiteGenerator:
             except ValueError as exc:
                 raise GeneratorError(str(exc)) from exc
 
+        structure_path = find_structure_config(source_root, config_path)
+        structure: Optional[StructureConfig] = None
+        if structure_path is not None:
+            try:
+                structure = load_structure_config(structure_path)
+            except ValueError as exc:
+                raise GeneratorError(str(exc)) from exc
+
         template_dir = find_template_dir(source_root, config_path)
         template_manager = (
             TemplateManager(template_dir)
@@ -953,19 +1007,49 @@ class SiteGenerator:
         prepared_posts: list[_Page] = []
 
         for discovered in discovered_posts:
-            read_result = MetadataReader.read_file(
-                discovered.source_path,
-                require_lang=i18n is None,
+            section = _top_level_section(discovered, i18n)
+            section_type = (
+                structure.section_type(section)
+                if structure is not None
+                else None
             )
-            warnings.extend(read_result.warnings)
-            metadata = read_result.metadata
-
-            if i18n is None:
-                language = metadata.lang
-                logical_id = (
+            logical_id = (
+                discovered.logical_id
+                if i18n is not None
+                else (
                     discovered.logical_id
                     or _page_id_from_output_dir(discovered.output_dir)
                 )
+            )
+
+            if section_type == "page":
+                source = _read_unparsed_page_source(discovered.source_path)
+                metadata = PostMetadata(
+                    title=_fallback_page_title(
+                        discovered,
+                        logical_id,
+                        i18n,
+                    ),
+                    lang="",
+                )
+                markdown_body = (
+                    source if discovered.source_format == "markdown" else ""
+                )
+            else:
+                read_result = MetadataReader.read_file(
+                    discovered.source_path
+                )
+                warnings.extend(read_result.warnings)
+                metadata = read_result.metadata
+                markdown_body = (
+                    read_result.body
+                    if discovered.source_format == "markdown"
+                    else ""
+                )
+
+            if i18n is None:
+                language = metadata.lang or "und"
+                metadata.lang = language
                 output_dir = discovered.output_dir
             else:
                 if discovered.language is not None:
@@ -987,7 +1071,6 @@ class SiteGenerator:
                             f"{config_path}"
                         )
 
-                logical_id = discovered.logical_id
                 output_dir = (
                     Path(language) / Path(logical_id)
                     if logical_id
@@ -1004,11 +1087,7 @@ class SiteGenerator:
                 metadata=metadata,
                 language=language,
                 logical_id=logical_id,
-                markdown_body=(
-                    read_result.body
-                    if discovered.source_format == "markdown"
-                    else ""
-                ),
+                markdown_body=markdown_body,
             )
             pages[page_id] = page
             prepared_posts.append(page)
