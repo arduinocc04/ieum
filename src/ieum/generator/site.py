@@ -2472,7 +2472,13 @@ class SiteGenerator:
         display_inlinks: dict[str, set[str]] = {}
         section_home_context: dict[str, dict[str, Any]] = {}
         for data in section_home_data.values():
-            display_inlinks.update(data.inlinks_by_parent)
+            display_inlinks.update(
+                {
+                    page_id: children
+                    for page_id, children in data.inlinks_by_parent.items()
+                    if page_id not in virtual_info
+                }
+            )
             warnings.extend(data.warnings)
             homepage = data.homepage
             if data.section_type == "project":

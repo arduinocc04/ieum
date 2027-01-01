@@ -169,8 +169,12 @@ class GeneratedSectionHomeTests(unittest.TestCase):
                 section_links(home, "cover-posts"),
                 [],
             )
-            self.assertTrue(
-                (output / "blog" / "missing" / "index.html").is_file()
+            virtual_html = (
+                output / "blog" / "missing" / "index.html"
+            ).read_text(encoding="utf-8")
+            self.assertEqual(
+                inlink_titles(virtual_html),
+                ["A"],
             )
 
     def test_virtual_candidate_outside_section_path_can_cover_posts(self):
