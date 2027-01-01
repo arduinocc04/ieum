@@ -27,15 +27,6 @@ ieum(이음) is:
   `instrument` are associated with each other in both directions, even without
   an explicit `[[instrument]]` inside the `otamaton` page.
 
-- Shortest-unique-suffix resolution for `[[...]]` links.
-  An exact logical path or explicit alias wins first. Otherwise `[[ai]]`
-  resolves to a unique page such as `blog/asdfasd/ai`, while
-  `[[asdfasd/ai]]` can disambiguate a longer suffix.
-  If multiple pages match a shorthand, emit a warning and fall back to the
-  virtual page for the shorthand logical ID. When a real page later appears
-  at a matching path, subsequent builds resolve there and stop generating the
-  virtual page.
-
 - Internationalized aliases for real and virtual pages.
   A localized target such as `[[인공지능]]` in Korean and `[[AI]]` in English
   should resolve to the same canonical logical ID, producing language-specific
@@ -47,6 +38,15 @@ ieum(이음) is:
   targets, ask an LLM to suggest localized alias mappings, validate them, and
   open a pull request updating `config/aliases.yaml`. The normal build and
   Pages deployment should remain deterministic and use only committed aliases.
+
+## Links
+
+`[[...]]` links use exact logical paths first and then
+shortest-unique-suffix resolution. For example, `[[ai]]` can resolve to
+`blog/asdfasd/ai`, while `[[asdfasd/ai]]` disambiguates a longer suffix.
+Ambiguous shorthands emit a warning and fall back to a virtual page.
+When a real page later appears at a matching path, subsequent builds resolve
+there and stop generating the virtual page.
 
 ## Section homepages
 

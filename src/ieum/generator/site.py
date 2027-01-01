@@ -815,15 +815,28 @@ def _discover_i18n_posts(
                 source_path=main_tex,
                 source_format="latex",
             )
-        elif len(tex_files) == 1:
-            path = tex_files[0]
-            add_post(
-                source_dir=rel_dir,
-                logical_id=rel_text(rel_dir / path.stem),
-                language=None,
-                source_path=path,
-                source_format="latex",
-            )
+        else:
+            language_tex_files = [
+                path for path in tex_files if path.stem in languages
+            ]
+            if language_tex_files:
+                for path in language_tex_files:
+                    add_post(
+                        source_dir=rel_dir,
+                        logical_id=rel_text(rel_dir),
+                        language=path.stem,
+                        source_path=path,
+                        source_format="latex",
+                    )
+            elif len(tex_files) == 1:
+                path = tex_files[0]
+                add_post(
+                    source_dir=rel_dir,
+                    logical_id=rel_text(rel_dir / path.stem),
+                    language=None,
+                    source_path=path,
+                    source_format="latex",
+                )
 
     visit(source_root, Path("."))
     return posts
@@ -1810,10 +1823,67 @@ def _resolve_reference_target(
     owner_page: _Page,
     pages: dict[str, _Page],
     i18n: Optional[I18nConfig],
+    warnings: Optional[list[str]] = None,
 ) -> _ResolvedReference:
     target = reference.target
 
+    def suffix_matches(
+        language: Optional[str],
+        query: Optional[str] = None,
+    ) -> list[_Page]:
+        lookup = target if query is None else query
+        suffix = "/" + lookup
+        matches = [
+            page
+            for page in pages.values()
+            if (
+                language is None
+                or page.language == language
+            )
+            and (
+                page.logical_id == lookup
+                or page.logical_id.endswith(suffix)
+            )
+        ]
+        return sorted(
+            matches,
+            key=lambda page: (
+                page.logical_id,
+                page.language,
+                page.page_id,
+            ),
+        )
+
+    def resolve_page(page: _Page) -> _ResolvedReference:
+        return _ResolvedReference(
+            concrete_id=page.page_id,
+            logical_id=page.logical_id,
+            language=page.language,
+        )
+
+    def warn_ambiguous(matches: list[_Page]) -> None:
+        if warnings is None:
+            return
+        descriptions = ", ".join(
+            sorted(
+                f"{page.language}:{page.logical_id}"
+                for page in matches
+            )
+        )
+        warnings.append(
+            f"{owner_page.source_path}: ambiguous reference "
+            f"{target!r} matches {descriptions}"
+        )
+
     if i18n is None:
+        if target in pages:
+            page = pages[target]
+            return resolve_page(page)
+        matches = suffix_matches(None)
+        if len(matches) == 1:
+            return resolve_page(matches[0])
+        if len(matches) > 1:
+            warn_ambiguous(matches)
         return _ResolvedReference(
             concrete_id=target,
             logical_id=target,
@@ -1823,8 +1893,16 @@ def _resolve_reference_target(
     if "/" in target:
         logical_part, language_part = target.rsplit("/", 1)
         if language_part in i18n.languages:
+            exact_id = f"{language_part}/{logical_part}"
+            if exact_id in pages:
+                return resolve_page(pages[exact_id])
+            matches = suffix_matches(language_part, logical_part)
+            if len(matches) == 1:
+                return resolve_page(matches[0])
+            if len(matches) > 1:
+                warn_ambiguous(matches)
             return _ResolvedReference(
-                concrete_id=f"{language_part}/{logical_part}",
+                concrete_id=exact_id,
                 logical_id=logical_part,
                 language=language_part,
             )
@@ -1845,6 +1923,35 @@ def _resolve_reference_target(
             logical_id=target,
             language=i18n.default_language,
         )
+
+    owner_matches = suffix_matches(owner_language)
+    if len(owner_matches) == 1:
+        return resolve_page(owner_matches[0])
+    if len(owner_matches) > 1:
+        warn_ambiguous(owner_matches)
+        return _ResolvedReference(
+            concrete_id=owner_candidate,
+            logical_id=target,
+            language=owner_language,
+        )
+
+    if i18n.default_language != owner_language:
+        default_matches = suffix_matches(i18n.default_language)
+        if len(default_matches) == 1:
+            return resolve_page(default_matches[0])
+        if len(default_matches) > 1:
+            warn_ambiguous(default_matches)
+            return _ResolvedReference(
+                concrete_id=owner_candidate,
+                logical_id=target,
+                language=owner_language,
+            )
+
+    global_matches = suffix_matches(None)
+    if len(global_matches) == 1:
+        return resolve_page(global_matches[0])
+    if len(global_matches) > 1:
+        warn_ambiguous(global_matches)
 
     return _ResolvedReference(
         concrete_id=owner_candidate,
@@ -2519,7 +2626,11 @@ class SiteGenerator:
         for page in prepared_posts:
             for reference in page.references:
                 resolved = _resolve_reference_target(
-                    reference, page, pages, i18n
+                    reference,
+                    page,
+                    pages,
+                    i18n,
+                    warnings=warnings,
                 )
                 if resolved.concrete_id not in pages:
                     virtual_info.setdefault(

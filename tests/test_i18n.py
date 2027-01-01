@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 
 from ieum.generator import GeneratorError, SiteGenerator
+from ieum.generator.i18n import load_i18n_config
+from ieum.generator.site import _discover_i18n_posts
 from ieum.parser import MetadataError
 
 
@@ -83,6 +85,96 @@ def inlink_titles(page_html: str) -> list[str]:
 
 
 class I18nLayoutTests(unittest.TestCase):
+    def test_tex_language_file_uses_section_logical_id(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project = Path(temp_dir)
+            config_path = write_config(
+                project,
+                default="ko",
+                languages={"ko": {}, "en": {}},
+            )
+            source = project / "content"
+            tex_path = (
+                source
+                / "blog"
+                / "math"
+                / "advcal-1-4"
+                / "solution"
+                / "en.tex"
+            )
+            tex_path.parent.mkdir(parents=True)
+            tex_path.write_text("\\documentclass{article}\n", encoding="utf-8")
+
+            posts = _discover_i18n_posts(
+                source,
+                load_i18n_config(config_path),
+            )
+
+            self.assertEqual(len(posts), 1)
+            self.assertEqual(
+                posts[0].logical_id,
+                "blog/math/advcal-1-4/solution",
+            )
+            self.assertEqual(posts[0].language, "en")
+            self.assertEqual(posts[0].source_format, "latex")
+
+    def test_unique_suffix_reference_and_ambiguous_virtual_fallback(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project = Path(temp_dir)
+            write_config(project, default="ko")
+            source = project / "content"
+            output = project / "dist"
+
+            write_markdown(
+                source,
+                "blog/math/advcal-1-4/solution/en.md",
+                "Solution",
+                "Solution body.",
+            )
+            write_markdown(
+                source,
+                "blog/a/thing/ko.md",
+                "Thing A",
+                "A.",
+            )
+            write_markdown(
+                source,
+                "blog/b/thing/ko.md",
+                "Thing B",
+                "B.",
+            )
+            write_markdown(
+                source,
+                "blog/math/advcal-1-4/intuition/ko.md",
+                "Intuition",
+                "[[advcal-1-4/solution]] "
+                "[[advcal-1-4/solution/en]] "
+                "[[thing]]",
+            )
+
+            result = SiteGenerator.generate(source, output)
+
+            source_html = read_page(
+                output,
+                "ko/blog/math/advcal-1-4/intuition",
+            )
+            self.assertIn(
+                "en/blog/math/advcal-1-4/solution/index.html",
+                source_html,
+            )
+            self.assertIn(">Solution</a>", source_html)
+            self.assertNotIn(
+                "ko/advcal-1-4/solution/index.html",
+                source_html,
+            )
+            self.assertTrue(
+                (output / "ko" / "thing" / "index.html").is_file()
+            )
+            warnings = "\n".join(result.warnings)
+            self.assertIn("ambiguous reference 'thing'", warnings)
+            self.assertIn("ko:blog/a/thing", warnings)
+            self.assertIn("ko:blog/b/thing", warnings)
+
     def test_language_file_and_language_folder_layouts(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             project = Path(temp_dir)

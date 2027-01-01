@@ -87,10 +87,18 @@ lang: ko
 - Every `.md` file is a page and outputs `<relative-dir>/<filename-stem>/index.html`.
 - A directory containing `main.tex` outputs `<relative-dir>/index.html`.
 - If `main.tex` is absent and there is exactly one `.tex` file, that file is the main file and outputs `<relative-dir>/<filename-stem>/index.html`.
-- Multiple `.tex` files without `main.tex` are treated as fragments and are not rendered as pages.
+- With i18n enabled, a Markdown or TeX filename matching a language code is a language-specific page for that directory. For example, `solution/en.tex` has logical ID `solution` and language `en`.
+- Multiple `.tex` files without `main.tex` are treated as fragments unless their filename stems are configured language codes.
 - Markdown files and `main.tex` may coexist in a directory.
 - Images are copied preserving their source-relative paths. Images beside a filename-based page are also copied beside its `index.html`.
 - Do not create posts whose generated `index.html` paths collide.
+
+## Links
+
+- Exact logical paths win first.
+- Otherwise resolve a unique shortest suffix in the current language, then the default language, then across languages.
+- Explicit language targets such as `[[solution/en]]` resolve within that language using exact paths or unique suffixes.
+- Ambiguous suffixed references emit a warning and fall back to a virtual page for the requested shorthand.
 
 ## Site structure
 
