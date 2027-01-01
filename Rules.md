@@ -136,7 +136,7 @@ Place homepage sources under `config/home/`.
 
 ### Section homepages
 
-An `article` or `project` section that contains pages in a language must have a section homepage for that language under `<source>/<section>/home/`.
+An `article` or `project` section with pages in a language automatically gets a generated section homepage. A manual homepage under `<source>/<section>/home/` is optional and supplies custom content in a hybrid page.
 
 - i18n layouts:
   - `<section>/home/<lang>.md` or `<section>/home/<lang>.html` outputs `/<lang>/<section>/index.html`.
@@ -145,10 +145,18 @@ An `article` or `project` section that contains pages in a language must have a 
   - `<section>/home/index.md` or `<section>/home/index.html` outputs `/<section>/index.html`.
 - Section homepage files are page-style and do not use metadata.
 - Markdown section homepages use the section template; HTML section homepages are written directly.
+- Generated section homepages combine manual content with:
+  - the recent 3 real posts, ordered by Git publication time;
+  - minimum-cover navigation for all real posts in that section/language;
+  - optional `<!-- ieum:recent-posts -->` and `<!-- ieum:cover-posts -->` insertion markers.
+- Recent posts are shown separately and do not reduce or count as precomputed cover entries.
+- The minimum cover uses real posts as required targets and both real and virtual posts as candidates. Virtual posts may cover real posts that reference them but are not themselves required to be covered.
+- Displayed inlinks use the cover roots as a reachability forest so every non-root real post appears in exactly one reachable inlinks list.
+- Every non-homepage post receives `section_home_url` in template context for implicit navigation back to its section homepage.
 - Supporting files beside a language-directory homepage are copied beside the generated section homepage.
 - The `home/` directory is reserved and is not treated as a normal child page.
 - Each required section/language pair may have exactly one homepage source. Conflicts are errors.
-- Empty sections do not require a homepage.
+- Empty sections do not get a generated homepage.
 - `page` sections do not use `home/`; their regular page already maps to the section root.
 
 ## Derived values

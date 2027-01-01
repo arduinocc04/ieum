@@ -15,6 +15,8 @@ from urllib.parse import quote
 from markupsafe import Markup
 
 from ieum.converter.latex import polish_tex
+from ieum.generator.covers import CoverCandidate, minimum_cover
+from ieum.generator.dates import GitDateResolver
 from ieum.generator.references import (
     Reference,
     StoredReference,
@@ -65,7 +67,7 @@ class GeneratedPost:
     output_path: Path
     metadata: PostMetadata
     title: str
-    source_format: Literal["markdown", "latex", "html"]
+    source_format: Literal["markdown", "latex", "html", "generated"]
     language: str = ""
     logical_id: str = ""
 
@@ -98,15 +100,19 @@ class _Page:
     source_dir: Path
     output_dir: Path
     source_path: Path
-    source_format: Literal["markdown", "latex", "html"]
+    source_format: Literal["markdown", "latex", "html", "generated"]
     metadata: PostMetadata
     title: str = ""
     language: str = ""
     logical_id: str = ""
     is_homepage: bool = False
+    homepage_section: Optional[str] = None
+    generated_homepage: bool = False
     assets_dir: Optional[Path] = None
     markdown_body: str = ""
     raw_html: Optional[str] = None
+    published_at: Optional[float] = None
+    updated_at: Optional[float] = None
     tokens: Optional[list[Any]] = None
     references: list[Reference] = field(default_factory=list)
     content_html: str = ""
@@ -118,6 +124,25 @@ class _ResolvedReference:
     concrete_id: str
     logical_id: str
     language: str
+
+
+@dataclass(frozen=True)
+class _HomeLink:
+    target_id: str
+    title: str
+    href: str
+    published_at: Optional[float] = None
+
+
+@dataclass
+class _SectionHomeData:
+    section: str
+    language: str
+    homepage: _Page
+    recent: list[_HomeLink] = field(default_factory=list)
+    cover: list[_HomeLink] = field(default_factory=list)
+    cover_ids: set[str] = field(default_factory=set)
+    inlinks_by_parent: dict[str, set[str]] = field(default_factory=dict)
 
 
 def _page_id_from_output_dir(output_dir: Path) -> str:
@@ -1034,10 +1059,286 @@ def _write_static_i18n_redirects(
     return redirect_paths
 
 
+def _render_home_links_block(
+    css_class: str,
+    heading: str,
+    entries: list[_HomeLink],
+) -> str:
+    if not entries:
+        return ""
+    items = "\n".join(
+        f'<li><a href="{html.escape(entry.href, quote=True)}">'
+        f"{html.escape(entry.title)}</a></li>"
+        for entry in entries
+    )
+    return (
+        f'<section class="{css_class}">\n'
+        f"<h2>{html.escape(heading)}</h2>\n"
+        "<ul>\n"
+        f"{items}\n"
+        "</ul>\n"
+        "</section>"
+    )
+
+
+def _inject_auto_home_blocks(
+    content_html: str,
+    recent_html: str,
+    cover_html: str,
+) -> str:
+    blocks = [
+        ("<!-- ieum:recent-posts -->", recent_html),
+        ("<!-- ieum:cover-posts -->", cover_html),
+    ]
+    missing_parts: list[str] = []
+    for marker, block in blocks:
+        if marker in content_html:
+            content_html = content_html.replace(marker, block)
+        elif block:
+            missing_parts.append(block)
+
+    missing = "\n".join(missing_parts)
+    if not missing:
+        return content_html
+
+    closing_body = content_html.lower().rfind("</body>")
+    if closing_body != -1:
+        return (
+            content_html[:closing_body]
+            + missing
+            + "\n"
+            + content_html[closing_body:]
+        )
+    separator = "" if not content_html or content_html.endswith("\n") else "\n"
+    return content_html + separator + missing + "\n"
+
+
+def _build_section_home_data(
+    section_home_pages: dict[tuple[str, str], _Page],
+    pages: dict[str, _Page],
+    prepared_posts: list[_Page],
+    virtual_info: dict[str, _ResolvedReference],
+    virtual_titles: dict[str, str],
+    out_counts: dict[str, dict[str, int]],
+    structure: StructureConfig,
+    i18n: Optional[I18nConfig],
+) -> dict[tuple[str, str], _SectionHomeData]:
+    if not section_home_pages:
+        return {}
+
+    real_groups: dict[tuple[str, str], list[_Page]] = {}
+    for page in prepared_posts:
+        if page.is_homepage:
+            continue
+        parts = page.logical_id.split("/", 1)
+        if len(parts) < 2:
+            continue
+        section = parts[0]
+        if structure.section_type(section) not in {"article", "project"}:
+            continue
+        key = (section, page.language if i18n is not None else "und")
+        if key not in section_home_pages:
+            continue
+        real_groups.setdefault(key, []).append(page)
+
+    virtual_groups: dict[tuple[str, str], list[str]] = {}
+    for target_id, resolved in virtual_info.items():
+        parts = resolved.logical_id.split("/", 1)
+        if len(parts) < 2:
+            continue
+        section = parts[0]
+        if structure.section_type(section) not in {"article", "project"}:
+            continue
+        language = resolved.language if i18n is not None else "und"
+        key = (section, language)
+        if key not in section_home_pages:
+            continue
+        virtual_groups.setdefault(key, []).append(target_id)
+
+    inlinks_by_target: dict[str, set[str]] = {}
+    for source_id, target_counts in out_counts.items():
+        for target_id in target_counts:
+            inlinks_by_target.setdefault(target_id, set()).add(source_id)
+
+    result: dict[tuple[str, str], _SectionHomeData] = {}
+    for key in sorted(section_home_pages):
+        section, language = key
+        homepage = section_home_pages[key]
+        real_pages = real_groups.get(key, [])
+        if not real_pages:
+            continue
+
+        real_ids = {page.page_id for page in real_pages}
+        node_info: dict[str, tuple[bool, str, Path, str]] = {}
+        candidates: list[CoverCandidate] = []
+        cover_sets: dict[str, frozenset[str]] = {}
+
+        for page in real_pages:
+            covers = set(inlinks_by_target.get(page.page_id, set()))
+            covers &= real_ids
+            covers.add(page.page_id)
+            frozen = frozenset(covers)
+            cover_sets[page.page_id] = frozen
+            node_info[page.page_id] = (
+                True,
+                page.title,
+                page.output_dir,
+                page.logical_id,
+            )
+            candidates.append(
+                CoverCandidate(
+                    candidate_id=page.page_id,
+                    covers=frozen,
+                    is_real=True,
+                    sort_key=(page.title.casefold(), page.logical_id),
+                )
+            )
+
+        for target_id in sorted(virtual_groups.get(key, [])):
+            resolved = virtual_info[target_id]
+            title = virtual_titles[target_id]
+            covers = (
+                inlinks_by_target.get(target_id, set()) & real_ids
+            )
+            frozen = frozenset(covers)
+            cover_sets[target_id] = frozen
+            node_info[target_id] = (
+                False,
+                title,
+                Path(target_id),
+                resolved.logical_id,
+            )
+            candidates.append(
+                CoverCandidate(
+                    candidate_id=target_id,
+                    covers=frozen,
+                    is_real=False,
+                    sort_key=(title.casefold(), resolved.logical_id),
+                )
+            )
+
+        selected = minimum_cover(candidates, real_ids)
+        if selected is None:
+            raise GeneratorError(
+                f"{section}: could not calculate a cover for language "
+                f"{language!r}"
+            )
+        selected_set = set(selected)
+
+        children: dict[str, set[str]] = {
+            node_id: set() for node_id in node_info
+        }
+        for target_id in sorted(real_ids - selected_set):
+            covering_parents = [
+                parent_id
+                for parent_id in selected
+                if target_id in cover_sets[parent_id]
+            ]
+            if not covering_parents:
+                raise GeneratorError(
+                    f"{section}: cover did not assign {target_id!r} "
+                    f"for language {language!r}"
+                )
+
+            def parent_rank(parent_id: str) -> tuple[object, ...]:
+                is_real, title, _, logical_id = node_info[parent_id]
+                return (
+                    1 if is_real else 0,
+                    -len(cover_sets[parent_id]),
+                    title.casefold(),
+                    logical_id,
+                    parent_id,
+                )
+
+            parent_id = min(covering_parents, key=parent_rank)
+            children[parent_id].add(target_id)
+
+        recent_pages = sorted(
+            real_pages,
+            key=lambda page: (
+                -(
+                    page.published_at
+                    if page.published_at is not None
+                    else -1.0
+                ),
+                -(
+                    page.updated_at
+                    if page.updated_at is not None
+                    else -1.0
+                ),
+                page.logical_id,
+                page.title.casefold(),
+            ),
+        )[:3]
+
+        recent = [
+            _HomeLink(
+                target_id=page.page_id,
+                title=page.title,
+                href=relative_page_url(
+                    homepage.output_dir,
+                    page.output_dir,
+                ),
+                published_at=page.published_at,
+            )
+            for page in recent_pages
+        ]
+
+        cover = []
+        for candidate_id in selected:
+            is_real, title, output_dir, _ = node_info[candidate_id]
+            cover.append(
+                _HomeLink(
+                    target_id=candidate_id,
+                    title=title,
+                    href=relative_page_url(
+                        homepage.output_dir,
+                        output_dir,
+                    ),
+                    published_at=(
+                        pages[candidate_id].published_at
+                        if is_real
+                        else None
+                    ),
+                )
+            )
+
+        result[key] = _SectionHomeData(
+            section=section,
+            language=language,
+            homepage=homepage,
+            recent=recent,
+            cover=cover,
+            cover_ids=selected_set,
+            inlinks_by_parent=children,
+        )
+
+    return result
+
+
 def _section_from_logical_id(logical_id: str) -> str:
     if not logical_id:
         return ""
     return logical_id.split("/", 1)[0]
+
+
+def _section_home_url_for(
+    output_dir: Path,
+    logical_id: str,
+    language: str,
+    *,
+    is_homepage: bool,
+    i18n: Optional[I18nConfig],
+    section_home_pages: dict[tuple[str, str], _Page],
+) -> Optional[str]:
+    if is_homepage or "/" not in logical_id:
+        return None
+    section = logical_id.split("/", 1)[0]
+    key = (section, language if i18n is not None else "und")
+    homepage = section_home_pages.get(key)
+    if homepage is None:
+        return None
+    return relative_page_url(output_dir, homepage.output_dir)
 
 
 def _render_final_page(
@@ -1052,6 +1353,7 @@ def _render_final_page(
     is_virtual: bool,
     template_manager: Optional[TemplateManager],
     source_label: str,
+    section_home_url: Optional[str] = None,
 ) -> str:
     section = _section_from_logical_id(logical_id)
     if template_manager is not None:
@@ -1064,6 +1366,7 @@ def _render_final_page(
             "page_id": page_id,
             "logical_id": logical_id,
             "is_virtual": is_virtual,
+            "section_home_url": section_home_url,
             "metadata": metadata,
             "content": Markup(content_html),
             "inlinks": Markup(inlinks_html),
@@ -1393,11 +1696,14 @@ def _build_inlinks_html(
     out_counts: dict[str, dict[str, int]],
     i18n: Optional[I18nConfig],
     language: str,
+    source_ids: Optional[set[str]] = None,
 ) -> str:
     entries: list[tuple[float, str, str, str, str]] = []
     target_counts = out_counts.get(target_id, {})
 
     for source_id, source in pages.items():
+        if source_ids is not None and source_id not in source_ids:
+            continue
         if source_id == target_id:
             continue
         back_count = out_counts.get(source_id, {}).get(target_id, 0)
@@ -1789,6 +2095,7 @@ class SiteGenerator:
                 language=language,
                 logical_id=logical_id,
                 is_homepage=discovered.is_homepage,
+                homepage_section=discovered.homepage_section,
                 assets_dir=discovered.assets_dir,
                 markdown_body=markdown_body,
                 raw_html=raw_html,
@@ -1799,26 +2106,50 @@ class SiteGenerator:
         missing_section_homes = sorted(
             active_section_languages - section_home_languages
         )
-        if missing_section_homes:
-            section_name, language = missing_section_homes[0]
-            home_dir = source_root / section_name / "home"
+        for section_name, requirement_language in missing_section_homes:
             if i18n is None:
-                expected = (
-                    f"{home_dir / 'index.md'} or "
-                    f"{home_dir / 'index.html'}"
-                )
+                page_language = "und"
+                output_dir = Path(section_name)
+                home_filename = "index.md"
             else:
-                expected = (
-                    f"{home_dir / f'{language}.md'}, "
-                    f"{home_dir / f'{language}.html'}, or "
-                    f"{home_dir / language}/<name>.md|html"
-                )
-            section_type = structure.section_type(section_name)
-            raise GeneratorError(
-                f"{source_root / section_name}: section type "
-                f"{section_type!r} requires a homepage for language "
-                f"{language!r}; expected {expected}"
+                page_language = requirement_language
+                output_dir = Path(page_language) / Path(section_name)
+                home_filename = f"{page_language}.md"
+
+            source_path = (
+                source_root / section_name / "home" / home_filename
             )
+            page_id = _page_id_from_output_dir(output_dir)
+            page = _Page(
+                page_id=page_id,
+                source_dir=Path(section_name),
+                output_dir=output_dir,
+                source_path=source_path,
+                source_format="generated",
+                metadata=PostMetadata(lang=page_language),
+                title=section_name,
+                language=page_language,
+                logical_id=section_name,
+                is_homepage=True,
+                homepage_section=section_name,
+                generated_homepage=True,
+            )
+            pages[page_id] = page
+            prepared_posts.append(page)
+            section_home_languages.add(
+                (section_name, requirement_language)
+            )
+
+        section_home_pages: dict[tuple[str, str], _Page] = {}
+        for page in prepared_posts:
+            if page.homepage_section is None:
+                continue
+            requirement_language = (
+                page.language if i18n is not None else "und"
+            )
+            section_home_pages[
+                (page.homepage_section, requirement_language)
+            ] = page
 
         prepared_posts.sort(
             key=lambda page: (
@@ -1837,11 +2168,21 @@ class SiteGenerator:
                 )
             outputs[page.output_dir] = page.source_path
 
+        date_resolver = GitDateResolver(source_root)
+        for page in prepared_posts:
+            if page.is_homepage:
+                continue
+            dates = date_resolver.resolve(page.source_path)
+            page.published_at = dates.published_at
+            page.updated_at = dates.updated_at
+
         token_store = TokenStore()
         markdown = create_markdown_parser()
         latex_posts: list[_Page] = []
 
         for page in prepared_posts:
+            if page.generated_homepage:
+                continue
             if page.source_format == "markdown":
                 tokens, references = parse_markdown_with_references(
                     markdown, page.markdown_body
@@ -1900,6 +2241,69 @@ class SiteGenerator:
             for target_id, resolved in virtual_info.items()
         }
 
+        section_home_data = _build_section_home_data(
+            section_home_pages=section_home_pages,
+            pages=pages,
+            prepared_posts=prepared_posts,
+            virtual_info=virtual_info,
+            virtual_titles=virtual_titles,
+            out_counts=out_counts,
+            structure=structure,
+            i18n=i18n,
+        )
+        display_inlinks: dict[str, set[str]] = {}
+        for data in section_home_data.values():
+            display_inlinks.update(data.inlinks_by_parent)
+            homepage = data.homepage
+            recent_ids = {entry.target_id for entry in data.recent}
+            cover_entries = [
+                entry
+                for entry in data.cover
+                if entry.target_id not in recent_ids
+            ]
+            if i18n is not None:
+                recent_heading = i18n.ui_string(
+                    homepage.language,
+                    "recent_posts",
+                    "Recent posts",
+                )
+                cover_heading = i18n.ui_string(
+                    homepage.language,
+                    "more_posts",
+                    "More posts",
+                )
+            else:
+                recent_heading = "Recent posts"
+                cover_heading = "More posts"
+            recent_html = _render_home_links_block(
+                "recent-posts",
+                recent_heading,
+                data.recent,
+            )
+            cover_html = _render_home_links_block(
+                "cover-posts",
+                cover_heading,
+                cover_entries,
+            )
+            if homepage.generated_homepage:
+                homepage.content_html = "\n".join(
+                    part
+                    for part in (recent_html, cover_html)
+                    if part
+                )
+            elif homepage.raw_html is not None:
+                homepage.raw_html = _inject_auto_home_blocks(
+                    homepage.raw_html,
+                    recent_html,
+                    cover_html,
+                )
+            else:
+                homepage.content_html = _inject_auto_home_blocks(
+                    homepage.content_html,
+                    recent_html,
+                    cover_html,
+                )
+
         resolved_content: dict[str, str] = {}
         for page in prepared_posts:
             expanded = _expand_embeds_for_page(
@@ -1927,14 +2331,27 @@ class SiteGenerator:
             if page.raw_html is not None:
                 page_html = page.raw_html
             else:
-                inlinks_html = _build_inlinks_html(
-                    page.page_id,
-                    page.output_dir,
-                    pages,
-                    out_counts,
-                    i18n,
-                    page.language,
-                )
+                if page.homepage_section is not None:
+                    inlinks_html = ""
+                elif page.page_id in display_inlinks:
+                    inlinks_html = _build_inlinks_html(
+                        page.page_id,
+                        page.output_dir,
+                        pages,
+                        out_counts,
+                        i18n,
+                        page.language,
+                        source_ids=display_inlinks[page.page_id],
+                    )
+                else:
+                    inlinks_html = _build_inlinks_html(
+                        page.page_id,
+                        page.output_dir,
+                        pages,
+                        out_counts,
+                        i18n,
+                        page.language,
+                    )
                 page_html = _render_final_page(
                     page.title,
                     page.metadata,
@@ -1946,6 +2363,14 @@ class SiteGenerator:
                     is_virtual=False,
                     template_manager=template_manager,
                     source_label=str(page.source_path),
+                    section_home_url=_section_home_url_for(
+                        page.output_dir,
+                        page.logical_id,
+                        page.language,
+                        is_homepage=page.is_homepage,
+                        i18n=i18n,
+                        section_home_pages=section_home_pages,
+                    ),
                 )
             output_path = (
                 output_root / page.output_dir / "index.html"
@@ -1962,14 +2387,25 @@ class SiteGenerator:
             metadata = PostMetadata(
                 lang=virtual_language,
             )
-            inlinks_html = _build_inlinks_html(
-                target_id,
-                target_output_dir,
-                pages,
-                out_counts,
-                i18n,
-                virtual_language,
-            )
+            if target_id in display_inlinks:
+                inlinks_html = _build_inlinks_html(
+                    target_id,
+                    target_output_dir,
+                    pages,
+                    out_counts,
+                    i18n,
+                    virtual_language,
+                    source_ids=display_inlinks[target_id],
+                )
+            else:
+                inlinks_html = _build_inlinks_html(
+                    target_id,
+                    target_output_dir,
+                    pages,
+                    out_counts,
+                    i18n,
+                    virtual_language,
+                )
             page_html = _render_final_page(
                 virtual_titles[target_id],
                 metadata,
@@ -1981,6 +2417,14 @@ class SiteGenerator:
                 is_virtual=True,
                 template_manager=template_manager,
                 source_label=target_id,
+                section_home_url=_section_home_url_for(
+                    target_output_dir,
+                    resolved.logical_id,
+                    virtual_language,
+                    is_homepage=False,
+                    i18n=i18n,
+                    section_home_pages=section_home_pages,
+                ),
             )
             output_path = (
                 output_root / target_output_dir / "index.html"
