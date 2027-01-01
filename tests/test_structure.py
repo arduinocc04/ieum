@@ -23,9 +23,10 @@ def write_metadata_markdown(
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         "---\n"
-        f"title: {title}\n"
         "lang: en\n"
         "---\n"
+        f"# {title}\n"
+        "\n"
         f"{body}\n",
         encoding="utf-8",
     )
@@ -73,8 +74,8 @@ class StructureConfigTests(unittest.TestCase):
                 output / "about" / "about" / "index.html"
             ).read_text(encoding="utf-8")
             self.assertIn('<html lang="und">', about_page)
-            self.assertIn("<h1>about</h1>", about_page)
-            self.assertIn('<h1 id="about">About</h1>', about_page)
+            self.assertEqual(about_page.count("<h1"), 1)
+            self.assertIn("<h1>About</h1>", about_page)
             self.assertIn("No front matter here.", about_page)
 
             by_source = {
@@ -82,12 +83,14 @@ class StructureConfigTests(unittest.TestCase):
             }
             self.assertEqual(
                 by_source["about.md"].metadata,
-                PostMetadata(title="about", lang="und"),
+                PostMetadata(lang="und"),
             )
+            self.assertEqual(by_source["about.md"].title, "About")
             self.assertEqual(
                 by_source["post.md"].metadata,
-                PostMetadata(title="Post", lang="en"),
+                PostMetadata(lang="en"),
             )
+            self.assertEqual(by_source["post.md"].title, "Post")
 
     def test_page_section_does_not_parse_malformed_front_matter(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -139,8 +142,9 @@ class StructureConfigTests(unittest.TestCase):
 
             self.assertEqual(
                 result.posts[0].metadata,
-                PostMetadata(title="team", lang="und"),
+                PostMetadata(lang="und"),
             )
+            self.assertEqual(result.posts[0].title, "team")
 
     def test_non_page_sections_still_require_metadata(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -156,6 +160,12 @@ class StructureConfigTests(unittest.TestCase):
             post = source / "blog" / "post.md"
             post.parent.mkdir(parents=True)
             post.write_text("Body without metadata.\n", encoding="utf-8")
+            section_home = source / "blog" / "home"
+            section_home.mkdir()
+            (section_home / "index.md").write_text(
+                "- [Post](post/)\n",
+                encoding="utf-8",
+            )
 
             with self.assertRaises(MetadataError):
                 SiteGenerator.generate(source, output)

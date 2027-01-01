@@ -35,7 +35,7 @@ def write_project(project: Path) -> Path:
     post = source / "blog" / "post.md"
     post.parent.mkdir(parents=True)
     post.write_text(
-        "---\ntitle: Post\nlang: ko\n---\nPost body.\n",
+        "---\nlang: ko\n---\n# Post\n\nPost body.\n",
         encoding="utf-8",
     )
     blog_home = source / "blog" / "home"
@@ -48,7 +48,7 @@ def write_project(project: Path) -> Path:
     project_page = source / "projects" / "app" / "en.md"
     project_page.parent.mkdir(parents=True)
     project_page.write_text(
-        "---\ntitle: App\n---\nProject body.\n",
+        "---\n---\n# App\n\nProject body.\n",
         encoding="utf-8",
     )
     projects_home = source / "projects" / "home"

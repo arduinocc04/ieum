@@ -62,9 +62,10 @@ def write_project(project: Path) -> Path:
     post.parent.mkdir(parents=True)
     post.write_text(
         "---\n"
-        "title: Test Post\n"
         "lang: ko\n"
         "---\n"
+        "# Test Post\n"
+        "\n"
         "Post body.\n",
         encoding="utf-8",
     )
@@ -282,9 +283,10 @@ class ServerTests(unittest.TestCase):
 
                 (source / "blog" / "post.md").write_text(
                     "---\n"
-                    "title: Changed Title\n"
                     "lang: ko\n"
                     "---\n"
+                    "# Changed Title\n"
+                    "\n"
                     "Changed body.\n",
                     encoding="utf-8",
                 )

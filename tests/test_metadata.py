@@ -9,7 +9,6 @@ class MarkdownMetadataTests(unittest.TestCase):
     def test_parses_front_matter_and_returns_body(self):
         source = (
             "---\n"
-            'title: "이음으로 블로그 쓰기"\n'
             'description: "설명"\n'
             "tags: [blog, latex]\n"
             "lang: KO\n"
@@ -23,7 +22,6 @@ class MarkdownMetadataTests(unittest.TestCase):
         self.assertEqual(
             result.metadata,
             PostMetadata(
-                title="이음으로 블로그 쓰기",
                 lang="ko",
                 description="설명",
                 tags=["blog", "latex"],
@@ -34,40 +32,43 @@ class MarkdownMetadataTests(unittest.TestCase):
         self.assertEqual(result.warnings, [])
 
     def test_accepts_crlf_front_matter(self):
-        source = "---\r\ntitle: T\r\nlang: en\r\n---\r\nbody\r\n"
+        source = "---\r\nlang: en\r\n---\r\nbody\r\n"
 
         result = MetadataReader.parse_markdown(source, "post.md")
 
-        self.assertEqual(result.metadata, PostMetadata(title="T", lang="en"))
+        self.assertEqual(result.metadata, PostMetadata(lang="en"))
         self.assertEqual(result.body, "body\r\n")
 
-    def test_rejects_missing_front_matter(self):
-        with self.assertRaises(MetadataError) as ctx:
-            MetadataReader.parse_markdown("# Title\n", "post.md")
+    def test_missing_front_matter_returns_whole_body(self):
+        source = "# Title\n\nBody\n"
 
-        self.assertIn("post.md", str(ctx.exception))
-        self.assertIn("missing Markdown metadata front matter", str(ctx.exception))
+        result = MetadataReader.parse_markdown(source, "post.md")
+
+        self.assertEqual(result.metadata, PostMetadata())
+        self.assertEqual(result.body, source)
+        self.assertEqual(result.warnings, [])
 
     def test_rejects_unclosed_front_matter(self):
-        source = "---\ntitle: T\nlang: en\n"
+        source = "---\nlang: en\n"
 
         with self.assertRaisesRegex(
             MetadataError, r"post\.md.*unclosed Markdown metadata front matter"
         ):
             MetadataReader.parse_markdown(source, "post.md")
 
-    def test_requires_exact_delimiters(self):
-        source = "--- \ntitle: T\nlang: en\n---\nbody\n"
+    def test_non_exact_opener_is_treated_as_body(self):
+        source = "--- \nlang: en\n---\nbody\n"
 
-        with self.assertRaises(MetadataError):
-            MetadataReader.parse_markdown(source, "post.md")
+        result = MetadataReader.parse_markdown(source, "post.md")
+
+        self.assertEqual(result.metadata, PostMetadata())
+        self.assertEqual(result.body, source)
 
 
 class LatexMetadataTests(unittest.TestCase):
     def test_parses_comment_block_and_returns_body(self):
         source = (
             "  % ieum:metadata  \n"
-            '% title: "LaTeX 제목"\n'
             "% description: 설명\n"
             "% tags:\n"
             "%   - blog\n"
@@ -87,7 +88,6 @@ class LatexMetadataTests(unittest.TestCase):
         self.assertEqual(
             result.metadata,
             PostMetadata(
-                title="LaTeX 제목",
                 lang="en-US",
                 description="설명",
                 tags=["blog", "latex"],
@@ -106,7 +106,6 @@ class LatexMetadataTests(unittest.TestCase):
     def test_comment_line_allows_no_space_after_percent(self):
         source = (
             "% ieum:metadata\n"
-            "%title: T\n"
             "%lang: ko\n"
             "% ieum:end\n"
             "\\documentclass{article}\n"
@@ -114,13 +113,12 @@ class LatexMetadataTests(unittest.TestCase):
 
         result = MetadataReader.parse_latex(source, "post.tex")
 
-        self.assertEqual(result.metadata, PostMetadata(title="T", lang="ko"))
+        self.assertEqual(result.metadata, PostMetadata(lang="ko"))
 
     def test_rejects_block_after_documentclass(self):
         source = (
             "\\documentclass{article}\n"
             "% ieum:metadata\n"
-            "% title: T\n"
             "% lang: en\n"
             "% ieum:end\n"
             "\\begin{document}\n"
@@ -133,18 +131,17 @@ class LatexMetadataTests(unittest.TestCase):
         self.assertIn("post.tex", str(ctx.exception))
         self.assertIn("before \\documentclass", str(ctx.exception))
 
-    def test_rejects_missing_block(self):
+    def test_missing_block_returns_whole_body(self):
         source = "\\documentclass{article}\n\\begin{document}\n\\end{document}\n"
 
-        with self.assertRaisesRegex(
-            MetadataError, r"post\.tex.*missing LaTeX metadata block"
-        ):
-            MetadataReader.parse_latex(source, "post.tex")
+        result = MetadataReader.parse_latex(source, "post.tex")
+
+        self.assertEqual(result.metadata, PostMetadata())
+        self.assertEqual(result.body, source)
 
     def test_rejects_unclosed_block(self):
         source = (
             "% ieum:metadata\n"
-            "% title: T\n"
             "% lang: en\n"
             "\\documentclass{article}\n"
         )
@@ -157,18 +154,16 @@ class LatexMetadataTests(unittest.TestCase):
     def test_rejects_multiple_blocks(self):
         source = (
             "% ieum:metadata\n"
-            "% title: T\n"
-            "% lang: en\n"
+            "lang: en\n"
             "% ieum:end\n"
             "% ieum:metadata\n"
-            "% title: T2\n"
             "% lang: en\n"
             "% ieum:end\n"
             "\\documentclass{article}\n"
         )
 
         with self.assertRaisesRegex(
-            MetadataError, r"post\.tex:5: multiple LaTeX metadata blocks"
+            MetadataError, r"post\.tex:4: multiple LaTeX metadata blocks"
         ):
             MetadataReader.parse_latex(source, "post.tex")
 
@@ -176,7 +171,6 @@ class LatexMetadataTests(unittest.TestCase):
         source = (
             "% ieum:end\n"
             "% ieum:metadata\n"
-            "% title: T\n"
             "% lang: en\n"
             "% ieum:end\n"
             "\\documentclass{article}\n"
@@ -190,8 +184,7 @@ class LatexMetadataTests(unittest.TestCase):
     def test_rejects_non_comment_line_inside_block(self):
         source = (
             "% ieum:metadata\n"
-            "title: T\n"
-            "% lang: en\n"
+            "lang: en\n"
             "% ieum:end\n"
             "\\documentclass{article}\n"
         )
@@ -205,14 +198,13 @@ class LatexMetadataTests(unittest.TestCase):
     def test_rejects_blank_line_inside_block(self):
         source = (
             "% ieum:metadata\n"
-            "% title: T\n"
             "\n"
             "% lang: en\n"
             "% ieum:end\n"
             "\\documentclass{article}\n"
         )
 
-        with self.assertRaisesRegex(MetadataError, r"post\.tex:3:"):
+        with self.assertRaisesRegex(MetadataError, r"post\.tex:2:"):
             MetadataReader.parse_latex(source, "post.tex")
 
 
@@ -223,21 +215,23 @@ class MetadataValidationTests(unittest.TestCase):
         return MetadataReader.parse_markdown(source, "post.md")
 
     def test_optional_fields_use_defaults(self):
-        result = self._parse_yaml("title: T\nlang: en\n")
+        result = self._parse_yaml("lang: en\n")
 
         self.assertEqual(
             result.metadata,
-            PostMetadata(title="T", lang="en", description="", tags=[]),
+            PostMetadata(lang="en", description="", tags=[]),
         )
 
     def test_lang_is_optional(self):
-        result = self._parse_yaml("title: T\n")
+        result = self._parse_yaml("description: Description\n")
 
-        self.assertEqual(result.metadata, PostMetadata(title="T", lang=""))
+        self.assertEqual(
+            result.metadata,
+            PostMetadata(lang="", description="Description"),
+        )
 
     def test_normalizes_tags(self):
         result = self._parse_yaml(
-            "title: T\n"
             "lang: en\n"
             "tags: [' blog ', '', 'latex', 'blog', '   ']\n"
         )
@@ -245,18 +239,19 @@ class MetadataValidationTests(unittest.TestCase):
         self.assertEqual(result.metadata.tags, ["blog", "latex"])
 
     def test_preserves_non_primary_lang_subtags(self):
-        result = self._parse_yaml("title: T\nlang: EN-US\n")
+        result = self._parse_yaml("lang: EN-US\n")
 
         self.assertEqual(result.metadata.lang, "en-US")
 
     def test_unknown_fields_are_warnings(self):
         result = self._parse_yaml(
-            "title: T\nlang: en\ntag: [typo]\nextra: value\n"
+            "title: Old\ntag: [typo]\nextra: value\n"
         )
 
         self.assertEqual(
             result.warnings,
             [
+                "post.md: unknown metadata field 'title'",
                 "post.md: unknown metadata field 'tag'",
                 "post.md: unknown metadata field 'extra'",
             ],
@@ -264,7 +259,7 @@ class MetadataValidationTests(unittest.TestCase):
 
     def test_rejects_invalid_yaml(self):
         with self.assertRaises(MetadataError) as ctx:
-            self._parse_yaml('title: "unclosed\nlang: en\n')
+            self._parse_yaml('description: "unclosed\nlang: en\n')
 
         self.assertIn("post.md", str(ctx.exception))
         self.assertIn("invalid metadata YAML", str(ctx.exception))
@@ -277,24 +272,21 @@ class MetadataValidationTests(unittest.TestCase):
 
     def test_rejects_invalid_fields(self):
         cases = [
-            ("missing title", "lang: en\n", "title"),
-            ("empty title", 'title: "   "\nlang: en\n', "title"),
-            ("empty lang", 'title: T\nlang: "   "\n', "lang"),
-            ("invalid lang", "title: T\nlang: en_US\n", "lang"),
-            ("non-string title", "title: [T]\nlang: en\n", "title"),
-            ("non-string lang", "title: T\nlang: 123\n", "lang"),
+            ("empty lang", 'lang: "   "\n', "lang"),
+            ("invalid lang", "lang: en_US\n", "lang"),
+            ("non-string lang", "lang: 123\n", "lang"),
             (
                 "non-string description",
-                "title: T\nlang: en\ndescription: [x]\n",
+                "lang: en\ndescription: [x]\n",
                 "description",
             ),
-            ("non-list tags", "title: T\nlang: en\ntags: blog\n", "tags"),
+            ("non-list tags", "lang: en\ntags: blog\n", "tags"),
             (
                 "non-string tag",
-                "title: T\nlang: en\ntags: [blog, 3]\n",
+                "lang: en\ntags: [blog, 3]\n",
                 "tags[1]",
             ),
-            ("null tags", "title: T\nlang: en\ntags:\n", "tags"),
+            ("null tags", "lang: en\ntags:\n", "tags"),
         ]
 
         for name, yaml_text, field in cases:
@@ -309,14 +301,12 @@ class ReadFileTests(unittest.TestCase):
     def test_reads_markdown_and_latex_by_suffix_without_modifying_files(self):
         markdown_source = (
             "---\n"
-            "title: Markdown post\n"
             "lang: en\n"
             "---\n"
             "Body\n"
         )
         latex_source = (
             "% ieum:metadata\n"
-            "% title: LaTeX post\n"
             "% lang: ko\n"
             "% ieum:end\n"
             "\\documentclass{article}\n"
@@ -336,11 +326,11 @@ class ReadFileTests(unittest.TestCase):
             tex_result = MetadataReader.read_file(tex_path)
 
             self.assertEqual(
-                md_result.metadata, PostMetadata(title="Markdown post", lang="en")
+                md_result.metadata, PostMetadata(lang="en")
             )
             self.assertEqual(md_result.source_format, "markdown")
             self.assertEqual(
-                tex_result.metadata, PostMetadata(title="LaTeX post", lang="ko")
+                tex_result.metadata, PostMetadata(lang="ko")
             )
             self.assertEqual(tex_result.source_format, "latex")
             self.assertEqual(
@@ -354,17 +344,17 @@ class ReadFileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "POST.MD"
             path.write_text(
-                "---\ntitle: T\nlang: en\n---\nbody\n", encoding="utf-8"
+                "---\nlang: en\n---\nbody\n", encoding="utf-8"
             )
 
             result = MetadataReader.read_file(path)
 
-        self.assertEqual(result.metadata, PostMetadata(title="T", lang="en"))
+        self.assertEqual(result.metadata, PostMetadata(lang="en"))
 
     def test_rejects_unsupported_suffix(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "post.txt"
-            path.write_text("title: T\nlang: en\n", encoding="utf-8")
+            path.write_text("lang: en\n", encoding="utf-8")
 
             with self.assertRaises(MetadataError) as ctx:
                 MetadataReader.read_file(path)

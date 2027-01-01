@@ -20,6 +20,7 @@ from ieum.generator.references import (
     StoredReference,
     StoredUrl,
     TokenStore,
+    collect_markdown_references,
     create_markdown_parser,
     parse_markdown_with_references,
     relative_page_url,
@@ -63,6 +64,7 @@ class GeneratedPost:
     source_path: Path
     output_path: Path
     metadata: PostMetadata
+    title: str
     source_format: Literal["markdown", "latex", "html"]
     language: str = ""
     logical_id: str = ""
@@ -98,6 +100,7 @@ class _Page:
     source_path: Path
     source_format: Literal["markdown", "latex", "html"]
     metadata: PostMetadata
+    title: str = ""
     language: str = ""
     logical_id: str = ""
     is_homepage: bool = False
@@ -165,6 +168,193 @@ def _read_unparsed_page_source(source_path: Path) -> str:
         raise MetadataError(
             f"{source_path}: file is not valid UTF-8: {exc}"
         ) from exc
+
+
+def _markdown_inline_plain_text(token: Any) -> str:
+    parts: list[str] = []
+    for child in token.children or []:
+        child_type = child.type
+        if child_type in {
+            "text",
+            "code_inline",
+            "math_inline",
+            "math_block",
+        }:
+            parts.append(child.content)
+        elif child_type in {"softbreak", "hardbreak"}:
+            parts.append(" ")
+        elif child_type == "html_inline":
+            parts.append(
+                html.unescape(re.sub(r"<[^>]*>", "", child.content))
+            )
+        elif child_type == "image":
+            parts.append(child.content or "")
+        elif child_type in {"wiki_link", "wiki_embed"}:
+            reference = child.meta.get("reference")
+            if reference is not None:
+                parts.append(reference.label or reference.target)
+    text = "".join(parts)
+    text = re.sub(r"\s*\{#[^}]+\}\s*$", "", text)
+    return " ".join(text.split())
+
+
+def _extract_markdown_title(
+    tokens: list[Any],
+    source_path: Path,
+    *,
+    required: bool = True,
+) -> Optional[str]:
+    for index, token in enumerate(tokens):
+        if token.type != "heading_open" or token.tag != "h1":
+            continue
+        inline_index = index + 1
+        if (
+            inline_index >= len(tokens)
+            or tokens[inline_index].type != "inline"
+        ):
+            raise MetadataError(
+                f"{source_path}: invalid Markdown title heading"
+            )
+        title = _markdown_inline_plain_text(tokens[inline_index])
+        if not title:
+            raise MetadataError(
+                f"{source_path}: Markdown title heading must not be empty"
+            )
+        close_index = inline_index + 1
+        while (
+            close_index < len(tokens)
+            and tokens[close_index].type != "heading_close"
+        ):
+            close_index += 1
+        if close_index < len(tokens):
+            del tokens[index : close_index + 1]
+        return title
+
+    if required:
+        raise MetadataError(
+            f"{source_path}: missing title: expected a level-1 "
+            "Markdown heading ('# ...')"
+        )
+    return None
+
+
+def _strip_latex_comments(source: str) -> str:
+    lines: list[str] = []
+    for line in source.splitlines(keepends=True):
+        cut = len(line)
+        for index, character in enumerate(line):
+            if character != "%":
+                continue
+            backslashes = 0
+            cursor = index - 1
+            while cursor >= 0 and line[cursor] == "\\":
+                backslashes += 1
+                cursor -= 1
+            if backslashes % 2 == 0:
+                cut = index
+                break
+        suffix = ""
+        if line.endswith("\r\n"):
+            suffix = "\r\n"
+        elif line.endswith("\n"):
+            suffix = "\n"
+        elif line.endswith("\r"):
+            suffix = "\r"
+        lines.append(line[:cut] + suffix)
+    return "".join(lines)
+
+
+def _read_braced_group(
+    source: str,
+    open_brace_index: int,
+) -> Optional[tuple[str, int]]:
+    if (
+        open_brace_index >= len(source)
+        or source[open_brace_index] != "{"
+    ):
+        return None
+    depth = 0
+    index = open_brace_index
+    while index < len(source):
+        character = source[index]
+        if character == "\\":
+            index += 2
+            continue
+        if character == "{":
+            depth += 1
+        elif character == "}":
+            depth -= 1
+            if depth == 0:
+                return (
+                    source[open_brace_index + 1 : index],
+                    index + 1,
+                )
+        index += 1
+    return None
+
+
+def _latex_title_to_plain_text(value: str) -> str:
+    command_replacements = {
+        "LaTeX": "LaTeX",
+        "LaTeXe": "LaTeX2e",
+        "LuaLaTeX": "LuaLaTeX",
+        "TeX": "TeX",
+        "XeLaTeX": "XeLaTeX",
+    }
+    value = value.replace("\\\\", " ")
+    value = re.sub(
+        r"\\([&%$#_{}])",
+        lambda match: match.group(1),
+        value,
+    )
+
+    def replace_command(match: re.Match[str]) -> str:
+        name = match.group(1)
+        if name in command_replacements:
+            return command_replacements[name]
+        if name in {"quad", "qquad"}:
+            return " "
+        return ""
+
+    value = re.sub(r"\\([A-Za-z@]+)\*?", replace_command, value)
+    value = re.sub(r"\\[^A-Za-z\s]", " ", value)
+    value = (
+        value.replace("{", "")
+        .replace("}", "")
+        .replace("~", " ")
+    )
+    return " ".join(value.split())
+
+
+def _extract_latex_title(
+    source: str,
+    source_path: Path,
+    *,
+    required: bool = True,
+) -> Optional[str]:
+    cleaned = _strip_latex_comments(source)
+    match = re.search(
+        r"\\title(?![A-Za-z@])\s*(?:\[[^\]]*\]\s*)?\{",
+        cleaned,
+    )
+    if match is None:
+        if required:
+            raise MetadataError(
+                f"{source_path}: missing LaTeX title: "
+                "expected \\title{...}"
+            )
+        return None
+    group = _read_braced_group(cleaned, match.end() - 1)
+    if group is None:
+        raise MetadataError(
+            f"{source_path}: unclosed LaTeX \\title{...}"
+        )
+    title = _latex_title_to_plain_text(group[0])
+    if not title:
+        raise MetadataError(
+            f"{source_path}: LaTeX \\title{...} must not be empty"
+        )
+    return title
 
 
 def _is_excluded(path: Path, excluded_dirs: tuple[Path, ...]) -> bool:
@@ -626,11 +816,12 @@ def _find_direct_tex_files(directory: Path) -> list[Path]:
 
 
 def _render_page(
+    title: str,
     metadata: PostMetadata,
     body_html: str,
     inlinks_html: str = "",
 ) -> str:
-    escaped_title = html.escape(metadata.title)
+    escaped_title = html.escape(title)
     escaped_lang = html.escape(metadata.lang, quote=True)
 
     description_meta = ""
@@ -850,6 +1041,7 @@ def _section_from_logical_id(logical_id: str) -> str:
 
 
 def _render_final_page(
+    title: str,
     metadata: PostMetadata,
     content_html: str,
     inlinks_html: str,
@@ -864,7 +1056,7 @@ def _render_final_page(
     section = _section_from_logical_id(logical_id)
     if template_manager is not None:
         context = {
-            "title": metadata.title,
+            "title": title,
             "description": metadata.description,
             "lang": metadata.lang,
             "language": language,
@@ -887,7 +1079,7 @@ def _render_final_page(
         if rendered is not None:
             return rendered
 
-    return _render_page(metadata, content_html, inlinks_html)
+    return _render_page(title, metadata, content_html, inlinks_html)
 
 
 def _extract_html_body(lwarp_html: str, source_path: Path) -> str:
@@ -1218,7 +1410,7 @@ def _build_inlinks_html(
             + reciprocal_count
             + min(back_count, reciprocal_count)
         )
-        title = source.metadata.title
+        title = source.title
         href = relative_page_url(target_output_dir, source.output_dir)
         entries.append(
             (
@@ -1296,7 +1488,7 @@ def _resolve_reference_for_host(
     if reference.label:
         label = reference.label
     elif target_page is not None:
-        label = target_page.metadata.title
+        label = target_page.title
     else:
         label = virtual_titles.get(target_id, resolved.logical_id)
     return (
@@ -1491,16 +1683,23 @@ class SiteGenerator:
             raw_html: Optional[str] = None
             if discovered.is_homepage or section_type == "page":
                 source = _read_unparsed_page_source(discovered.source_path)
-                metadata = PostMetadata(
-                    title=_fallback_page_title(
-                        discovered,
-                        logical_id,
-                        i18n,
-                    ),
-                    lang="",
+                title = _fallback_page_title(
+                    discovered,
+                    logical_id,
+                    i18n,
                 )
+                metadata = PostMetadata(lang="")
                 if discovered.source_format == "html":
                     raw_html = source
+                    markdown_body = ""
+                elif discovered.source_format == "latex":
+                    parsed_title = _extract_latex_title(
+                        source,
+                        discovered.source_path,
+                        required=False,
+                    )
+                    if parsed_title is not None:
+                        title = parsed_title
                     markdown_body = ""
                 else:
                     markdown_body = (
@@ -1519,6 +1718,13 @@ class SiteGenerator:
                     if discovered.source_format == "markdown"
                     else ""
                 )
+                if discovered.source_format == "latex":
+                    title = _extract_latex_title(
+                        read_result.body,
+                        discovered.source_path,
+                    )
+                else:
+                    title = ""
 
             if i18n is None:
                 language = metadata.lang or "und"
@@ -1579,6 +1785,7 @@ class SiteGenerator:
                 source_path=discovered.source_path,
                 source_format=discovered.source_format,
                 metadata=metadata,
+                title=title,
                 language=language,
                 logical_id=logical_id,
                 is_homepage=discovered.is_homepage,
@@ -1639,6 +1846,14 @@ class SiteGenerator:
                 tokens, references = parse_markdown_with_references(
                     markdown, page.markdown_body
                 )
+                extracted_title = _extract_markdown_title(
+                    tokens,
+                    page.source_path,
+                    required=not page.title,
+                )
+                if extracted_title is not None:
+                    page.title = extracted_title
+                    references = collect_markdown_references(tokens)
                 page.tokens = tokens
                 page.references = references
 
@@ -1721,6 +1936,7 @@ class SiteGenerator:
                     page.language,
                 )
                 page_html = _render_final_page(
+                    page.title,
                     page.metadata,
                     resolved_content[page.page_id],
                     inlinks_html,
@@ -1744,7 +1960,6 @@ class SiteGenerator:
                 resolved.language if i18n is not None else "und"
             )
             metadata = PostMetadata(
-                title=virtual_titles[target_id],
                 lang=virtual_language,
             )
             inlinks_html = _build_inlinks_html(
@@ -1756,6 +1971,7 @@ class SiteGenerator:
                 virtual_language,
             )
             page_html = _render_final_page(
+                virtual_titles[target_id],
                 metadata,
                 "",
                 inlinks_html,
@@ -1782,6 +1998,7 @@ class SiteGenerator:
                     source_path=page.source_path,
                     output_path=output_path,
                     metadata=page.metadata,
+                    title=page.title,
                     source_format=page.source_format,
                     language=page.language,
                     logical_id=page.logical_id,
