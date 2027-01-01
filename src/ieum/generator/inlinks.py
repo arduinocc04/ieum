@@ -4,6 +4,21 @@ from collections import deque
 from typing import Iterable
 
 
+def reachable_nodes(
+    adjacency: dict[str, set[str]],
+    start: str,
+) -> set[str]:
+    visited = {start}
+    queue: deque[str] = deque([start])
+    while queue:
+        node = queue.popleft()
+        for neighbor in adjacency.get(node, ()):
+            if neighbor not in visited:
+                visited.add(neighbor)
+                queue.append(neighbor)
+    return visited
+
+
 def _reachable(
     adjacency: dict[str, set[str]],
     start: str,
@@ -11,17 +26,7 @@ def _reachable(
 ) -> bool:
     if start == target:
         return True
-    visited = {start}
-    queue: deque[str] = deque([start])
-    while queue:
-        node = queue.popleft()
-        for neighbor in adjacency.get(node, ()):
-            if neighbor == target:
-                return True
-            if neighbor not in visited:
-                visited.add(neighbor)
-                queue.append(neighbor)
-    return False
+    return target in reachable_nodes(adjacency, start)
 
 
 def compress_inlink_graph(

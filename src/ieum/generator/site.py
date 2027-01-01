@@ -41,7 +41,7 @@ from ieum.generator.i18n import (
     find_i18n_config,
     load_i18n_config,
 )
-from ieum.generator.inlinks import compress_inlink_graph
+from ieum.generator.inlinks import compress_inlink_graph, reachable_nodes
 from ieum.generator.projects import ProjectConfigLoader
 from ieum.generator.structure import (
     StructureConfig,
@@ -1187,12 +1187,25 @@ def _render_project_groups_block(
     )
 
 
+def _relation_score(
+    out_counts: dict[str, dict[str, int]],
+    target_id: str,
+    source_id: str,
+) -> int:
+    back_count = out_counts.get(source_id, {}).get(target_id, 0)
+    reciprocal_count = out_counts.get(target_id, {}).get(source_id, 0)
+    return back_count + reciprocal_count + min(
+        back_count,
+        reciprocal_count,
+    )
+
+
 def _build_compressed_inlinks(
     prepared_posts: list[_Page],
     virtual_info: dict[str, _ResolvedReference],
     out_counts: dict[str, dict[str, int]],
     i18n: Optional[I18nConfig],
-) -> dict[str, set[str]]:
+) -> tuple[dict[str, set[str]], dict[str, dict[str, int]]]:
     node_groups: dict[str, Optional[str]] = {}
     group_nodes: dict[Optional[str], set[str]] = {}
 
@@ -1207,6 +1220,9 @@ def _build_compressed_inlinks(
         group_nodes.setdefault(group, set()).add(target_id)
 
     group_edges: dict[Optional[str], list[tuple[str, str]]] = {}
+    group_raw_adjacency: dict[
+        Optional[str], dict[str, set[str]]
+    ] = {}
     for source_id, target_counts in out_counts.items():
         if source_id not in node_groups:
             continue
@@ -1214,19 +1230,68 @@ def _build_compressed_inlinks(
         for target_id in target_counts:
             if node_groups.get(target_id) != group:
                 continue
-            group_edges.setdefault(group, []).append(
-                (target_id, source_id)
-            )
+            pair = (target_id, source_id)
+            group_edges.setdefault(group, []).append(pair)
+            group_raw_adjacency.setdefault(group, {}).setdefault(
+                target_id, set()
+            ).add(source_id)
 
     result: dict[str, set[str]] = {}
+    result_scores: dict[str, dict[str, int]] = {}
     for group, nodes in group_nodes.items():
-        result.update(
-            compress_inlink_graph(
-                nodes,
-                group_edges.get(group, ()),
-            )
+        compressed = compress_inlink_graph(
+            nodes,
+            group_edges.get(group, ()),
         )
-    return result
+        result.update(compressed)
+        raw_adjacency = group_raw_adjacency.get(group, {})
+        for target_id, displayed in compressed.items():
+            raw_sources = raw_adjacency.get(target_id, set())
+            if not raw_sources:
+                continue
+            reachability = {
+                parent_id: reachable_nodes(compressed, parent_id)
+                for parent_id in displayed
+            }
+            scores = {
+                parent_id: _relation_score(
+                    out_counts,
+                    target_id,
+                    parent_id,
+                )
+                for parent_id in displayed
+            }
+            base_scores = dict(scores)
+            for hidden_source in sorted(raw_sources - displayed):
+                candidates = [
+                    parent_id
+                    for parent_id in displayed
+                    if hidden_source in reachability[parent_id]
+                ]
+                if not candidates:
+                    displayed.add(hidden_source)
+                    reachability[hidden_source] = reachable_nodes(
+                        compressed,
+                        hidden_source,
+                    )
+                    scores[hidden_source] = _relation_score(
+                        out_counts,
+                        target_id,
+                        hidden_source,
+                    )
+                    base_scores[hidden_source] = scores[hidden_source]
+                    continue
+                parent_id = min(
+                    candidates,
+                    key=lambda item: (-base_scores[item], item),
+                )
+                scores[parent_id] += _relation_score(
+                    out_counts,
+                    target_id,
+                    hidden_source,
+                )
+            result_scores[target_id] = scores
+    return result, result_scores
 
 
 def _build_section_home_data(
@@ -1922,25 +1987,29 @@ def _build_inlinks_html(
     i18n: Optional[I18nConfig],
     language: str,
     source_ids: Optional[set[str]] = None,
+    source_scores: Optional[dict[str, int]] = None,
 ) -> str:
     entries: list[tuple[float, str, str, str, str]] = []
-    target_counts = out_counts.get(target_id, {})
 
     for source_id, source in pages.items():
         if source_ids is not None and source_id not in source_ids:
             continue
         if source_id == target_id:
             continue
-        back_count = out_counts.get(source_id, {}).get(target_id, 0)
-        if back_count == 0:
+        relation_score = (
+            source_scores.get(source_id)
+            if source_scores is not None
+            else None
+        )
+        if relation_score is None:
+            relation_score = _relation_score(
+                out_counts,
+                target_id,
+                source_id,
+            )
+        if relation_score == 0:
             continue
 
-        reciprocal_count = target_counts.get(source_id, 0)
-        relation_score = (
-            back_count
-            + reciprocal_count
-            + min(back_count, reciprocal_count)
-        )
         title = source.title
         href = relative_page_url(target_output_dir, source.output_dir)
         entries.append(
@@ -2465,7 +2534,10 @@ class SiteGenerator:
             )
             for target_id, resolved in virtual_info.items()
         }
-        compressed_inlinks = _build_compressed_inlinks(
+        (
+            compressed_inlinks,
+            compressed_inlink_scores,
+        ) = _build_compressed_inlinks(
             prepared_posts,
             virtual_info,
             out_counts,
@@ -2656,6 +2728,9 @@ class SiteGenerator:
                         i18n,
                         page.language,
                         source_ids=compressed_inlinks[page.page_id],
+                        source_scores=compressed_inlink_scores.get(
+                            page.page_id
+                        ),
                     )
                 else:
                     inlinks_html = _build_inlinks_html(
@@ -2718,6 +2793,9 @@ class SiteGenerator:
                     i18n,
                     virtual_language,
                     source_ids=compressed_inlinks[target_id],
+                    source_scores=compressed_inlink_scores.get(
+                        target_id
+                    ),
                 )
             else:
                 inlinks_html = _build_inlinks_html(

@@ -64,11 +64,13 @@ custom intro content for a hybrid page.
   localized `tags` and `description`. Project cards show localized
   descriptions and tag chips; tag filtering UI is not included.
 - Cover navigation is the exact minimum set cover where a page covers itself
-  and its same-language inlinks. Virtual pages are cover candidates but are
-  not required to be covered.
+  and its direct same-language inlinks. Virtual pages are cover candidates
+  but are not required to be covered.
 - Displayed inlinks are compressed by removing redundant edges while
   preserving transitive reachability. Virtual pages and cycles participate
-  normally, so compression never hides a page or source.
+  normally, so compression never hides a page or source. When a parent inlink
+  represents compressed child inlinks, its displayed relation score sums the
+  scores of those represented children.
 - Manual homepages can place generated blocks with
   `<!-- ieum:recent-posts -->`, `<!-- ieum:cover-posts -->`, or
   `<!-- ieum:project-groups -->`; otherwise they are appended automatically.

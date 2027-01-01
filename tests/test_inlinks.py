@@ -119,6 +119,41 @@ class InlinkCompressionTests(unittest.TestCase):
                 [],
             )
 
+    def test_parent_inlink_sums_scores_of_hidden_children(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source"
+            output = root / "output"
+            blog = source / "blog"
+            blog.mkdir(parents=True)
+            (blog / "t.md").write_text("# T\n", encoding="utf-8")
+            (blog / "b.md").write_text(
+                "# B\n\n[[blog/t]]\n",
+                encoding="utf-8",
+            )
+            (blog / "c.md").write_text(
+                "# C\n\n[[blog/t]]\n",
+                encoding="utf-8",
+            )
+            (blog / "a.md").write_text(
+                "# A\n\n[[blog/t]] [[blog/t]] [[blog/c]]\n",
+                encoding="utf-8",
+            )
+
+            SiteGenerator.generate(source, output)
+
+            target_html = (
+                output / "blog" / "t" / "index.html"
+            ).read_text(encoding="utf-8")
+            # Direct inlink A is compressed through C. C inherits A's
+            # two-reference score, so it sorts before B.
+            self.assertEqual(inlink_titles(target_html), ["C", "B"])
+
+            c_html = (
+                output / "blog" / "c" / "index.html"
+            ).read_text(encoding="utf-8")
+            self.assertEqual(inlink_titles(c_html), ["A"])
+
 
 if __name__ == "__main__":
     unittest.main()
