@@ -60,6 +60,12 @@ class StructureConfigTests(unittest.TestCase):
                 "Post",
                 "Post body.",
             )
+            section_home = source / "blog" / "home"
+            section_home.mkdir(parents=True)
+            (section_home / "index.md").write_text(
+                "- [Post](post/)\n",
+                encoding="utf-8",
+            )
 
             result = SiteGenerator.generate(source, output)
 
