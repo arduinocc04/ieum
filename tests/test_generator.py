@@ -407,6 +407,7 @@ class LatexGenerationTests(unittest.TestCase):
                 "\\title{Article Post}\n"
                 "\\usepackage{graphicx}\n"
                 "\\begin{document}\n"
+                "\\maketitle\n"
                 "\\section{Overview}\n"
                 "Hello from article.\n"
                 "\n"
@@ -428,6 +429,8 @@ class LatexGenerationTests(unittest.TestCase):
             self.assertIn('<html lang="en">', page)
             self.assertIn("<title>Article Post</title>", page)
             self.assertIn("<h1>Article Post</h1>", page)
+            self.assertEqual(page.count("<h1"), 1)
+            self.assertNotIn("<h1>Article Post</h1>\n<h1", page)
             self.assertIn("Overview", page)
             self.assertIn("Hello from article.", page)
             self.assertIn("dot.png", page)

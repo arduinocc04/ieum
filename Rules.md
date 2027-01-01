@@ -20,7 +20,7 @@ Do not put titles in metadata.
 - Level-1 headings inside fenced code blocks are ignored.
 - Inline formatting is converted to plain text for the title.
 - LaTeX titles come from `\title{...}` in the preamble.
-- Do not include `\maketitle`; the template renders the title header.
+- `\maketitle` is removed from the temporary build copy; the template renders the title header.
 - Non-page pages require a title. `page` pages and homepages use their path-based fallback title only when no title heading or `\title{...}` is present.
 
 ## Metadata
@@ -118,6 +118,29 @@ sections:
 - Section names are arbitrary; `type` must be one of the built-in types above.
 - An unknown or missing `type` is an error.
 
+## Project config
+
+Place shared project settings at `projects/<project>/config.yaml`.
+
+```yaml
+status: active
+tags:
+  ko: [파이썬, 블로그]
+  en: [python, blog]
+description:
+  ko: "간단한 블로그 생성기"
+  en: "A simple blog generator"
+```
+
+- `status` is shared English metadata: `active`, `complete`, or `thinking`.
+- Missing project status produces a warning and places the project under `uncategorized`.
+- `tags` may be a localized language mapping or a shared list.
+- A missing tag list for a language means no tags for that language.
+- `description` may be a localized language mapping or a shared string; missing languages fall back to the default language.
+- Titles still come from the language-specific Markdown H1 or LaTeX `\title{...}`.
+- Output URLs are derived from the workspace path; do not put `title`, `url`, `version`, or `data-tags` in project config.
+- Unknown project config fields produce warnings.
+
 ## Homepage
 
 Place homepage sources under `config/home/`.
@@ -146,13 +169,14 @@ An `article` or `project` section with pages in a language automatically gets a 
 - Section homepage files are page-style and do not use metadata.
 - Markdown section homepages use the section template; HTML section homepages are written directly.
 - Generated section homepages combine manual content with:
-  - the recent 3 real posts, ordered by Git publication time;
-  - minimum-cover navigation for all real posts in that section/language;
-  - optional `<!-- ieum:recent-posts -->` and `<!-- ieum:cover-posts -->` insertion markers.
+  - for `article` sections: the recent 3 real posts ordered by Git publication time and minimum-cover navigation;
+  - for `project` sections: projects grouped by shared `config.yaml` status in the order `active`, `complete`, `thinking`, then `uncategorized`, with localized descriptions and tag chips;
+  - optional insertion markers: `<!-- ieum:recent-posts -->`, `<!-- ieum:cover-posts -->`, and `<!-- ieum:project-groups -->`.
 - Recent posts are shown separately and do not reduce or count as precomputed cover entries.
 - The minimum cover uses real posts as required targets and both real and virtual posts as candidates. Virtual posts may cover real posts that reference them but are not themselves required to be covered.
 - Displayed inlinks use the cover roots as a reachability forest so every non-root real post appears in exactly one reachable inlinks list.
 - Every non-homepage post receives `section_home_url` in template context for implicit navigation back to its section homepage.
+- Templates receive `is_section_home`, `section_type`, `recent_posts`, `cover_posts`, `project_groups`, and `all_project_tags`.
 - Supporting files beside a language-directory homepage are copied beside the generated section homepage.
 - The `home/` directory is reserved and is not treated as a normal child page.
 - Each required section/language pair may have exactly one homepage source. Conflicts are errors.

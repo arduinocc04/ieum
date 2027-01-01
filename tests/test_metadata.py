@@ -243,6 +243,14 @@ class MetadataValidationTests(unittest.TestCase):
 
         self.assertEqual(result.metadata.lang, "en-US")
 
+    def test_project_status_is_not_page_metadata(self):
+        result = self._parse_yaml("status: active\n")
+
+        self.assertEqual(
+            result.warnings,
+            ["post.md: unknown metadata field 'status'"],
+        )
+
     def test_unknown_fields_are_warnings(self):
         result = self._parse_yaml(
             "title: Old\ntag: [typo]\nextra: value\n"
