@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import json
 import os
 import re
 import shutil
@@ -8,7 +9,7 @@ import subprocess
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal, Optional, Union
+from typing import Any, Literal, Optional, Sequence, Union
 from urllib.parse import quote
 
 from markupsafe import Markup
@@ -73,6 +74,7 @@ class GenerationResult:
     images: list[Path] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     virtual_pages: list[Path] = field(default_factory=list)
+    redirect_pages: list[Path] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -670,6 +672,177 @@ def _render_page(
     )
 
 
+def _choose_fallback_language(
+    available: dict[str, _Page],
+    default_language: str,
+    languages: tuple[str, ...],
+) -> str:
+    if default_language in available:
+        return default_language
+    for language in languages:
+        if language in available:
+            return language
+    return sorted(available)[0]
+
+
+def _redirect_html(target_url: str, *, language: str = "") -> str:
+    escaped_url = html.escape(target_url, quote=True)
+    js_target = json.dumps(target_url).replace("</", "<\\/")
+    lang_attribute = (
+        f' lang="{html.escape(language, quote=True)}"'
+        if language
+        else ""
+    )
+    return (
+        "<!doctype html>\n"
+        f"<html{lang_attribute}>\n"
+        "<head>\n"
+        '<meta charset="utf-8">\n'
+        '<meta name="robots" content="noindex">\n'
+        f'<meta http-equiv="refresh" content="0; url={escaped_url}">\n'
+        "<title>Redirecting</title>\n"
+        "</head>\n"
+        "<body>\n"
+        f'<p><a href="{escaped_url}">Redirecting...</a></p>\n'
+        "<script>\n"
+        f"window.location.replace({js_target});\n"
+        "</script>\n"
+        "</body>\n"
+        "</html>\n"
+    )
+
+
+def _root_redirect_html(targets: dict[str, str], fallback: str) -> str:
+    fallback_url = targets[fallback]
+    escaped_url = html.escape(fallback_url, quote=True)
+    targets_json = json.dumps(targets).replace("</", "<\\/")
+    fallback_json = json.dumps(fallback).replace("</", "<\\/")
+    return (
+        "<!doctype html>\n"
+        "<html>\n"
+        "<head>\n"
+        '<meta charset="utf-8">\n'
+        '<meta name="robots" content="noindex">\n'
+        f'<meta http-equiv="refresh" content="0; url={escaped_url}">\n'
+        "<title>Redirecting</title>\n"
+        "</head>\n"
+        "<body>\n"
+        f'<p><a href="{escaped_url}">Redirecting...</a></p>\n'
+        "<script>\n"
+        "(function () {\n"
+        f"  var targets = {targets_json};\n"
+        f"  var fallback = {fallback_json};\n"
+        "  var requested = navigator.languages && "
+        "navigator.languages.length\n"
+        "    ? navigator.languages\n"
+        '    : [navigator.language || ""];\n'
+        "  var languages = Object.keys(targets);\n"
+        "  function match(value) {\n"
+        '    var normalized = String(value || "").toLowerCase();\n'
+        '    var primary = normalized.split("-")[0];\n'
+        "    for (var i = 0; i < languages.length; ++i) {\n"
+        "      var language = languages[i];\n"
+        "      var lower = language.toLowerCase();\n"
+        '      if (lower === normalized || lower.split("-")[0] === primary) '
+        "{\n"
+        "        return language;\n"
+        "      }\n"
+        "    }\n"
+        "    return null;\n"
+        "  }\n"
+        "  var selected = fallback;\n"
+        "  for (var j = 0; j < requested.length; ++j) {\n"
+        "    var found = match(requested[j]);\n"
+        "    if (found) {\n"
+        "      selected = found;\n"
+        "      break;\n"
+        "    }\n"
+        "  }\n"
+        "  window.location.replace(targets[selected] || targets[fallback]);\n"
+        "})();\n"
+        "</script>\n"
+        "</body>\n"
+        "</html>\n"
+    )
+
+
+def _write_static_i18n_redirects(
+    output_root: Path,
+    pages: list[_Page],
+    i18n: I18nConfig,
+    virtual_output_dirs: set[Path],
+) -> list[Path]:
+    by_logical: dict[str, dict[str, _Page]] = {}
+    for page in pages:
+        by_logical.setdefault(page.logical_id, {})[page.language] = page
+
+    prepared_output_dirs = {page.output_dir for page in pages}
+    redirect_paths: list[Path] = []
+
+    for logical_id, available in sorted(by_logical.items()):
+        for language in i18n.language_codes:
+            if language in available:
+                continue
+            alias_dir = (
+                Path(language) / Path(logical_id)
+                if logical_id
+                else Path(language)
+            )
+            if (
+                alias_dir in prepared_output_dirs
+                or alias_dir in virtual_output_dirs
+            ):
+                continue
+            target_language = _choose_fallback_language(
+                available,
+                i18n.default_language,
+                i18n.language_codes,
+            )
+            target_dir = available[target_language].output_dir
+            if target_dir == alias_dir:
+                continue
+            target_url = relative_page_url(alias_dir, target_dir)
+            output_path = output_root / alias_dir / "index.html"
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            output_path.write_text(
+                _redirect_html(target_url, language=target_language),
+                encoding="utf-8",
+            )
+            redirect_paths.append(output_path)
+
+    home_pages = by_logical.get("", {})
+    home_languages = [
+        language
+        for language in i18n.language_codes
+        if language in home_pages
+    ]
+    root_is_available = (
+        Path(".") in prepared_output_dirs
+        or Path(".") in virtual_output_dirs
+    )
+    if home_languages and not root_is_available:
+        targets = {
+            language: relative_page_url(
+                Path("."),
+                home_pages[language].output_dir,
+            )
+            for language in home_languages
+        }
+        fallback = _choose_fallback_language(
+            home_pages,
+            i18n.default_language,
+            i18n.language_codes,
+        )
+        output_path = output_root / "index.html"
+        output_path.write_text(
+            _root_redirect_html(targets, fallback),
+            encoding="utf-8",
+        )
+        redirect_paths.append(output_path)
+
+    return redirect_paths
+
+
 def _section_from_logical_id(logical_id: str) -> str:
     if not logical_id:
         return ""
@@ -1155,6 +1328,7 @@ class SiteGenerator:
         output_dir: Union[str, Path],
         *,
         i18n_config: Optional[Union[str, Path]] = None,
+        static_i18n_redirects: bool = False,
     ) -> GenerationResult:
         source_root = Path(source_dir).resolve()
         output_root = Path(output_dir).resolve()
@@ -1620,6 +1794,15 @@ class SiteGenerator:
             output_path.write_text(page_html, encoding="utf-8")
             virtual_page_paths.append(output_path)
 
+        redirect_page_paths: list[Path] = []
+        if static_i18n_redirects and i18n is not None:
+            redirect_page_paths = _write_static_i18n_redirects(
+                output_root,
+                prepared_posts,
+                i18n,
+                {Path(target_id) for target_id in virtual_ids},
+            )
+
         source_images = _find_source_images(source_root, excluded)
         copied_images: dict[Path, None] = {}
         for source_image in source_images:
@@ -1674,10 +1857,31 @@ class SiteGenerator:
             images=list(copied_images),
             warnings=warnings,
             virtual_pages=virtual_page_paths,
+            redirect_pages=redirect_page_paths,
         )
 
 
-if __name__ == "__main__":
-    import sys
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    import argparse
 
-    SiteGenerator.generate(sys.argv[1], sys.argv[2])
+    parser = argparse.ArgumentParser(
+        description="Generate an ieum static site."
+    )
+    parser.add_argument("source")
+    parser.add_argument("output")
+    parser.add_argument(
+        "--static-i18n-redirects",
+        action="store_true",
+        help="emit static root and missing-language redirect pages",
+    )
+    args = parser.parse_args(argv)
+    SiteGenerator.generate(
+        args.source,
+        args.output,
+        static_i18n_redirects=args.static_i18n_redirects,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
