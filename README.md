@@ -40,3 +40,13 @@ Options:
 - `--host` defaults to `127.0.0.1`.
 - `--port` defaults to `8000`.
 - `--source` defaults to the current directory.
+
+## Building
+
+```sh
+python -m ieum.generator SOURCE OUTPUT
+```
+
+Pass `--static-i18n-redirects` to emit static root-language and
+missing-language redirect pages for hosts without server-side redirects,
+such as GitHub Pages.
