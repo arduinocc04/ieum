@@ -27,6 +27,46 @@ ieum(이음) is:
   `instrument` are associated with each other in both directions, even without
   an explicit `[[instrument]]` inside the `otamaton` page.
 
+- Shortest-unique-suffix resolution for `[[...]]` links.
+  An exact logical path or explicit alias wins first. Otherwise `[[ai]]`
+  resolves to a unique page such as `blog/asdfasd/ai`, while
+  `[[asdfasd/ai]]` can disambiguate a longer suffix.
+  If multiple pages match a shorthand, emit a warning and fall back to the
+  virtual page for the shorthand logical ID. When a real page later appears
+  at a matching path, subsequent builds resolve there and stop generating the
+  virtual page.
+
+- Internationalized aliases for real and virtual pages.
+  A localized target such as `[[인공지능]]` in Korean and `[[AI]]` in English
+  should resolve to the same canonical logical ID, producing language-specific
+  virtual pages such as `/ko/ai/` and `/en/ai/`.
+  A `config/aliases.yaml` file can map canonical IDs to localized titles and
+  aliases, while real page titles register themselves automatically.
+
+  Optionally, a separate GitHub Actions workflow can scan unresolved wiki
+  targets, ask an LLM to suggest localized alias mappings, validate them, and
+  open a pull request updating `config/aliases.yaml`. The normal build and
+  Pages deployment should remain deterministic and use only committed aliases.
+
+## Section homepages
+
+`article` and `project` sections automatically get a generated homepage.
+A manual `<section>/home/<language>.md|html` file is optional and supplies
+custom intro content for a hybrid page.
+
+- Recent posts show the latest 3 real posts by Git publication time.
+  Recent posts remain part of the cover universe and do not count as
+  preselected cover entries.
+- Cover navigation is the exact minimum set cover where a page covers itself
+  and its same-language inlinks. Virtual pages are cover candidates but are
+  not required to be covered.
+- Displayed inlinks are assigned through a reachable cover forest so every
+  non-root real post appears in exactly one inlinks list.
+- Manual homepages can place generated blocks with
+  `<!-- ieum:recent-posts -->` and `<!-- ieum:cover-posts -->`; otherwise
+  they are appended automatically.
+- Generated pages expose `section_home_url` in template context.
+
 ## Server
 
 Build the site once at startup and serve the generated files:

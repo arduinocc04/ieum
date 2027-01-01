@@ -253,10 +253,10 @@ class HomepageGenerationTests(unittest.TestCase):
             project_page_html = (
                 output / "en" / "projects" / "index.html"
             ).read_text(encoding="utf-8")
-            self.assertEqual(
+            self.assertIn("Projects home", project_page_html)
+            self.assertIn(
+                'href="app/index.html"',
                 project_page_html,
-                "<!doctype html><html><body>"
-                "Projects home</body></html>\n",
             )
             self.assertEqual(
                 (
@@ -272,10 +272,11 @@ class HomepageGenerationTests(unittest.TestCase):
             self.assertIn(("blog", "ko"), pages)
             self.assertIn(("projects", "en"), pages)
 
-    def test_article_section_requires_homepage_for_active_language(self):
+    def test_article_section_gets_generated_homepage_for_active_language(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             project = Path(temp_dir)
             source = project / "content"
+            output = project / "dist"
             write_i18n_config(project)
             (project / "config" / "structure.yaml").write_text(
                 "sections:\n"
@@ -290,12 +291,14 @@ class HomepageGenerationTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            with self.assertRaisesRegex(
-                GeneratorError,
-                r"section type 'article' requires a homepage "
-                r"for language 'ko'",
-            ):
-                SiteGenerator.generate(source, project / "dist")
+            SiteGenerator.generate(source, output)
+
+            homepage = (
+                output / "ko" / "blog" / "index.html"
+            ).read_text(encoding="utf-8")
+            self.assertIn("Recent posts", homepage)
+            self.assertIn(">Post</a>", homepage)
+            self.assertIn('href="post/index.html"', homepage)
 
     def test_section_rejects_multiple_homepage_sources(self):
         with tempfile.TemporaryDirectory() as temp_dir:
