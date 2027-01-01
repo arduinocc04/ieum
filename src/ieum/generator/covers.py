@@ -15,7 +15,6 @@ class CoverCandidate:
     @property
     def order_key(self) -> tuple[object, ...]:
         return (
-            0 if self.is_real else 1,
             -len(self.covers),
             self.sort_key,
             self.candidate_id,

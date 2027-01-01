@@ -65,7 +65,8 @@ custom intro content for a hybrid page.
   descriptions and tag chips; tag filtering UI is not included.
 - Cover navigation is the exact minimum set cover where a page covers itself
   and its direct same-language inlinks. Virtual pages are cover candidates
-  but are not required to be covered.
+  but are not required to be covered. Cover entries are sorted by coverage
+  score first; real/virtual status does not affect ordering.
 - Displayed inlinks are compressed by removing redundant edges while
   preserving transitive reachability. Virtual pages and cycles participate
   normally, so compression never hides a page or source. When a parent inlink

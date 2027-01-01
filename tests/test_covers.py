@@ -73,6 +73,27 @@ class MinimumCoverTests(unittest.TestCase):
             {"a", "c"},
         )
 
+    def test_cover_order_uses_score_before_real_or_virtual(self):
+        candidates = [
+            CoverCandidate(
+                "real-d",
+                frozenset({"d"}),
+                True,
+                ("D",),
+            ),
+            CoverCandidate(
+                "virtual-big",
+                frozenset({"a", "b", "c"}),
+                False,
+                ("V",),
+            ),
+        ]
+
+        self.assertEqual(
+            minimum_cover(candidates, ["a", "b", "c", "d"]),
+            ["virtual-big", "real-d"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

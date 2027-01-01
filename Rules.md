@@ -174,6 +174,7 @@ An `article` or `project` section with pages in a language automatically gets a 
   - optional insertion markers: `<!-- ieum:recent-posts -->`, `<!-- ieum:cover-posts -->`, and `<!-- ieum:project-groups -->`.
 - Recent posts are shown separately and do not reduce or count as precomputed cover entries.
 - The minimum cover uses real posts as required targets and both real and virtual posts as candidates. A candidate covers itself and its direct same-language inlinks. Virtual posts may cover real posts that reference them but are not themselves required to be covered.
+- Cover entries and inlinks are ordered by score first; real/virtual status is not a sorting priority.
 - Displayed inlinks are a reachability-preserving subset of raw inlinks: redundant edges may be removed through intermediate pages, but every raw inlink source remains reachable from the target page. A parent inlink that represents compressed child inlinks sums their scores for display sorting.
 - Every non-homepage post receives `section_home_url` in template context for implicit navigation back to its section homepage.
 - Templates receive `is_section_home`, `section_type`, `recent_posts`, `cover_posts`, `project_groups`, and `all_project_tags`.
