@@ -173,6 +173,37 @@ class GeneratedSectionHomeTests(unittest.TestCase):
                 (output / "blog" / "missing" / "index.html").is_file()
             )
 
+    def test_virtual_candidate_outside_section_path_can_cover_posts(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project = Path(temp_dir)
+            source = project / "content"
+            output = project / "dist"
+            write_structure(
+                project,
+                "sections:\n"
+                "  blog:\n"
+                "    type: article\n",
+            )
+            write_post(source, "blog/a.md", "A", "[[책]]")
+            write_post(source, "blog/b.md", "B", "[[책]]")
+
+            SiteGenerator.generate(source, output)
+
+            home = (output / "blog" / "index.html").read_text(
+                encoding="utf-8"
+            )
+            self.assertEqual(
+                section_links(home, "cover-posts"),
+                [("책", "../책/index.html")],
+            )
+            virtual_html = (output / "책" / "index.html").read_text(
+                encoding="utf-8"
+            )
+            self.assertEqual(
+                inlink_titles(virtual_html),
+                ["A", "B"],
+            )
+
     def test_hybrid_markdown_home_inserts_generated_blocks(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             project = Path(temp_dir)

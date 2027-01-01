@@ -1126,7 +1126,13 @@ def _build_section_home_data(
     if not section_home_pages:
         return {}
 
+    inlinks_by_target: dict[str, set[str]] = {}
+    for source_id, target_counts in out_counts.items():
+        for target_id in target_counts:
+            inlinks_by_target.setdefault(target_id, set()).add(source_id)
+
     real_groups: dict[tuple[str, str], list[_Page]] = {}
+    page_groups: dict[str, tuple[str, str]] = {}
     for page in prepared_posts:
         if page.is_homepage:
             continue
@@ -1140,25 +1146,17 @@ def _build_section_home_data(
         if key not in section_home_pages:
             continue
         real_groups.setdefault(key, []).append(page)
+        page_groups[page.page_id] = key
 
     virtual_groups: dict[tuple[str, str], list[str]] = {}
-    for target_id, resolved in virtual_info.items():
-        parts = resolved.logical_id.split("/", 1)
-        if len(parts) < 2:
-            continue
-        section = parts[0]
-        if structure.section_type(section) not in {"article", "project"}:
-            continue
-        language = resolved.language if i18n is not None else "und"
-        key = (section, language)
-        if key not in section_home_pages:
-            continue
-        virtual_groups.setdefault(key, []).append(target_id)
-
-    inlinks_by_target: dict[str, set[str]] = {}
-    for source_id, target_counts in out_counts.items():
-        for target_id in target_counts:
-            inlinks_by_target.setdefault(target_id, set()).add(source_id)
+    for target_id in virtual_info:
+        source_groups = {
+            page_groups[source_id]
+            for source_id in inlinks_by_target.get(target_id, set())
+            if source_id in page_groups
+        }
+        for key in sorted(source_groups):
+            virtual_groups.setdefault(key, []).append(target_id)
 
     result: dict[tuple[str, str], _SectionHomeData] = {}
     for key in sorted(section_home_pages):
