@@ -41,6 +41,7 @@ from ieum.generator.i18n import (
     find_i18n_config,
     load_i18n_config,
 )
+from ieum.generator.inlinks import compress_inlink_graph
 from ieum.generator.projects import ProjectConfigLoader
 from ieum.generator.structure import (
     StructureConfig,
@@ -144,7 +145,6 @@ class _SectionHomeData:
     recent: list[_HomeLink] = field(default_factory=list)
     cover: list[_HomeLink] = field(default_factory=list)
     cover_ids: set[str] = field(default_factory=set)
-    inlinks_by_parent: dict[str, set[str]] = field(default_factory=dict)
     project_groups: list[dict[str, Any]] = field(default_factory=list)
     all_project_tags: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -1187,6 +1187,48 @@ def _render_project_groups_block(
     )
 
 
+def _build_compressed_inlinks(
+    prepared_posts: list[_Page],
+    virtual_info: dict[str, _ResolvedReference],
+    out_counts: dict[str, dict[str, int]],
+    i18n: Optional[I18nConfig],
+) -> dict[str, set[str]]:
+    node_groups: dict[str, Optional[str]] = {}
+    group_nodes: dict[Optional[str], set[str]] = {}
+
+    for page in prepared_posts:
+        group = page.language if i18n is not None else None
+        node_groups[page.page_id] = group
+        group_nodes.setdefault(group, set()).add(page.page_id)
+
+    for target_id, resolved in virtual_info.items():
+        group = resolved.language if i18n is not None else None
+        node_groups[target_id] = group
+        group_nodes.setdefault(group, set()).add(target_id)
+
+    group_edges: dict[Optional[str], list[tuple[str, str]]] = {}
+    for source_id, target_counts in out_counts.items():
+        if source_id not in node_groups:
+            continue
+        group = node_groups[source_id]
+        for target_id in target_counts:
+            if node_groups.get(target_id) != group:
+                continue
+            group_edges.setdefault(group, []).append(
+                (target_id, source_id)
+            )
+
+    result: dict[str, set[str]] = {}
+    for group, nodes in group_nodes.items():
+        result.update(
+            compress_inlink_graph(
+                nodes,
+                group_edges.get(group, ()),
+            )
+        )
+    return result
+
+
 def _build_section_home_data(
     section_home_pages: dict[tuple[str, str], _Page],
     pages: dict[str, _Page],
@@ -1298,34 +1340,6 @@ def _build_section_home_data(
                 f"{language!r}"
             )
         selected_set = set(selected)
-
-        children: dict[str, set[str]] = {
-            node_id: set() for node_id in node_info
-        }
-        for target_id in sorted(real_ids - selected_set):
-            covering_parents = [
-                parent_id
-                for parent_id in selected
-                if target_id in cover_sets[parent_id]
-            ]
-            if not covering_parents:
-                raise GeneratorError(
-                    f"{section}: cover did not assign {target_id!r} "
-                    f"for language {language!r}"
-                )
-
-            def parent_rank(parent_id: str) -> tuple[object, ...]:
-                is_real, title, _, logical_id = node_info[parent_id]
-                return (
-                    1 if is_real else 0,
-                    -len(cover_sets[parent_id]),
-                    title.casefold(),
-                    logical_id,
-                    parent_id,
-                )
-
-            parent_id = min(covering_parents, key=parent_rank)
-            children[parent_id].add(target_id)
 
         recent_pages = sorted(
             real_pages,
@@ -1479,7 +1493,6 @@ def _build_section_home_data(
             recent=recent,
             cover=cover,
             cover_ids=selected_set,
-            inlinks_by_parent=children,
             project_groups=project_groups,
             all_project_tags=all_project_tags,
             warnings=section_warnings,
@@ -2452,6 +2465,12 @@ class SiteGenerator:
             )
             for target_id, resolved in virtual_info.items()
         }
+        compressed_inlinks = _build_compressed_inlinks(
+            prepared_posts,
+            virtual_info,
+            out_counts,
+            i18n,
+        )
 
         project_configs = ProjectConfigLoader(source_root)
         try:
@@ -2469,16 +2488,8 @@ class SiteGenerator:
         except ValueError as exc:
             raise GeneratorError(str(exc)) from exc
         warnings.extend(project_configs.warnings)
-        display_inlinks: dict[str, set[str]] = {}
         section_home_context: dict[str, dict[str, Any]] = {}
         for data in section_home_data.values():
-            display_inlinks.update(
-                {
-                    page_id: children
-                    for page_id, children in data.inlinks_by_parent.items()
-                    if page_id not in virtual_info
-                }
-            )
             warnings.extend(data.warnings)
             homepage = data.homepage
             if data.section_type == "project":
@@ -2636,7 +2647,7 @@ class SiteGenerator:
             else:
                 if page.homepage_section is not None:
                     inlinks_html = ""
-                elif page.page_id in display_inlinks:
+                elif page.page_id in compressed_inlinks:
                     inlinks_html = _build_inlinks_html(
                         page.page_id,
                         page.output_dir,
@@ -2644,7 +2655,7 @@ class SiteGenerator:
                         out_counts,
                         i18n,
                         page.language,
-                        source_ids=display_inlinks[page.page_id],
+                        source_ids=compressed_inlinks[page.page_id],
                     )
                 else:
                     inlinks_html = _build_inlinks_html(
@@ -2698,7 +2709,7 @@ class SiteGenerator:
             metadata = PostMetadata(
                 lang=virtual_language,
             )
-            if target_id in display_inlinks:
+            if target_id in compressed_inlinks:
                 inlinks_html = _build_inlinks_html(
                     target_id,
                     target_output_dir,
@@ -2706,7 +2717,7 @@ class SiteGenerator:
                     out_counts,
                     i18n,
                     virtual_language,
-                    source_ids=display_inlinks[target_id],
+                    source_ids=compressed_inlinks[target_id],
                 )
             else:
                 inlinks_html = _build_inlinks_html(

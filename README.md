@@ -66,8 +66,9 @@ custom intro content for a hybrid page.
 - Cover navigation is the exact minimum set cover where a page covers itself
   and its same-language inlinks. Virtual pages are cover candidates but are
   not required to be covered.
-- Displayed inlinks are assigned through a reachable cover forest so every
-  non-root real post appears in exactly one inlinks list.
+- Displayed inlinks are compressed by removing redundant edges while
+  preserving transitive reachability. Virtual pages and cycles participate
+  normally, so compression never hides a page or source.
 - Manual homepages can place generated blocks with
   `<!-- ieum:recent-posts -->`, `<!-- ieum:cover-posts -->`, or
   `<!-- ieum:project-groups -->`; otherwise they are appended automatically.
