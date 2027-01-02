@@ -22,6 +22,10 @@ _SECTION_NUMBER_PATTERN = re.compile(
     r"'[^']*sectionnumber[^']*')[^>]*>.*?</span\s*>",
     re.IGNORECASE | re.DOTALL,
 )
+_RUBY_READING_PATTERN = re.compile(
+    r"<(?:rt|rp)\b[^>]*>.*?</(?:rt|rp)\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
 _FOLLOWING_ANCHORS_PATTERN = re.compile(
     r"(?:\s+|<!--.*?-->|<a\b[^>]*>\s*</a>)*",
     re.IGNORECASE | re.DOTALL,
@@ -189,6 +193,7 @@ def _set_id_attr(attrs: str, anchor: str) -> str:
 def _inner_text(inner_html: str, remove_section_number: bool) -> str:
     if remove_section_number:
         inner_html = _SECTION_NUMBER_PATTERN.sub("", inner_html)
+    inner_html = _RUBY_READING_PATTERN.sub("", inner_html)
     text = re.sub(r"<[^>]*>", "", inner_html)
     return _normalize_space(html.unescape(text))
 

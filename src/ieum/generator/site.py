@@ -134,6 +134,11 @@ class _HomeLink:
     title: str
     href: str
     published_at: Optional[float] = None
+    language: str = ""
+    requested_language: str = ""
+    is_language_fallback: bool = False
+    available_languages: tuple[str, ...] = ()
+    fallback_label: str = ""
 
 
 @dataclass
@@ -148,6 +153,92 @@ class _SectionHomeData:
     project_groups: list[dict[str, Any]] = field(default_factory=list)
     all_project_tags: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+
+
+def _ordered_available_languages(
+    languages: set[str],
+    i18n: Optional[I18nConfig],
+) -> tuple[str, ...]:
+    if i18n is None:
+        return tuple(sorted(languages))
+    ordered = [
+        language
+        for language in i18n.language_codes
+        if language in languages
+    ]
+    ordered.extend(sorted(languages - set(ordered)))
+    return tuple(ordered)
+
+
+def _select_real_variant(
+    variants: dict[str, _Page],
+    requested_language: str,
+    i18n: Optional[I18nConfig],
+) -> _Page:
+    if i18n is not None:
+        candidates = [
+            requested_language,
+            i18n.default_language,
+            *i18n.language_codes,
+        ]
+        for language in candidates:
+            if language in variants:
+                return variants[language]
+    return sorted(
+        variants.values(),
+        key=lambda page: (page.language, page.page_id),
+    )[0]
+
+
+def _select_virtual_variant(
+    variants: dict[str, str],
+    requested_language: str,
+    i18n: Optional[I18nConfig],
+) -> tuple[str, str]:
+    if i18n is not None:
+        for language in (
+            requested_language,
+            i18n.default_language,
+            *i18n.language_codes,
+        ):
+            if language in variants:
+                return variants[language], language
+    language = _ordered_available_languages(set(variants), i18n)[0]
+    return variants[language], language
+
+
+def _language_fallback_text(
+    i18n: Optional[I18nConfig],
+    requested_language: str,
+    actual_language: str,
+) -> str:
+    if i18n is not None:
+        template = i18n.ui_string(
+            requested_language,
+            "language_fallback",
+            "Not available in {requested}; showing {language}",
+        )
+    else:
+        template = "Not available in {requested}; showing {language}"
+    return template.replace(
+        "{requested}", requested_language
+    ).replace("{language}", actual_language)
+
+
+def _inlink_language_text(
+    i18n: Optional[I18nConfig],
+    page_language: str,
+    source_language: str,
+) -> str:
+    if i18n is not None:
+        template = i18n.ui_string(
+            page_language,
+            "inlink_language",
+            "Source language: {language}",
+        )
+    else:
+        template = "Source language: {language}"
+    return template.replace("{language}", source_language)
 
 
 def _page_id_from_output_dir(output_dir: Path) -> str:
@@ -221,6 +312,8 @@ def _markdown_inline_plain_text(token: Any) -> str:
             parts.append(child.content or "")
         elif child_type == "youtube_embed":
             parts.append(child.content or "")
+        elif child_type == "ruby":
+            parts.append(str(child.meta.get("base", "")))
         elif child_type in {"wiki_link", "wiki_embed"}:
             reference = child.meta.get("reference")
             if reference is not None:
@@ -1104,11 +1197,35 @@ def _render_home_links_block(
 ) -> str:
     if not entries:
         return ""
-    items = "\n".join(
-        f'<li><a href="{html.escape(entry.href, quote=True)}">'
-        f"{html.escape(entry.title)}</a></li>"
-        for entry in entries
-    )
+
+    def render_entry(entry: _HomeLink) -> str:
+        attributes = ""
+        badge = ""
+        if entry.is_language_fallback:
+            if entry.language:
+                escaped_language = html.escape(
+                    entry.language, quote=True
+                )
+                attributes += (
+                    f' lang="{escaped_language}"'
+                    f' hreflang="{escaped_language}"'
+                )
+            if entry.fallback_label:
+                attributes += (
+                    ' title="'
+                    + html.escape(entry.fallback_label, quote=True)
+                    + '"'
+                )
+            badge = " " + _render_language_badge(
+                entry.language,
+                entry.fallback_label,
+            )
+        return (
+            f'<li><a href="{html.escape(entry.href, quote=True)}"'
+            f"{attributes}>{html.escape(entry.title)}</a>{badge}</li>"
+        )
+
+    items = "\n".join(render_entry(entry) for entry in entries)
     return (
         f'<section class="{css_class}">\n'
         f"<h2>{html.escape(heading)}</h2>\n"
@@ -1146,6 +1263,26 @@ def _inject_home_blocks(
     return content_html + separator + missing + "\n"
 
 
+def _render_language_badge(
+    language: str,
+    description: str = "",
+) -> str:
+    if not language:
+        return ""
+    escaped_language = html.escape(language, quote=True)
+    attributes = f' lang="{escaped_language}"'
+    if description:
+        escaped_description = html.escape(description, quote=True)
+        attributes += (
+            f' title="{escaped_description}"'
+            f' aria-label="{escaped_description}"'
+        )
+    return (
+        f'<span class="language-badge"{attributes}>'
+        f"{html.escape(language.upper())}</span>"
+    )
+
+
 def _render_project_groups_block(
     groups: list[dict[str, Any]],
     labels: dict[str, str],
@@ -1175,10 +1312,36 @@ def _render_project_groups_block(
                     '\n<p class="project-description">'
                     f"{html.escape(description)}</p>"
                 )
+            link_attributes = ""
+            badge = ""
+            if project.get("is_language_fallback"):
+                language = str(project.get("language", ""))
+                fallback_label = str(
+                    project.get("fallback_label", "")
+                )
+                if language:
+                    escaped_language = html.escape(
+                        language, quote=True
+                    )
+                    link_attributes += (
+                        f' lang="{escaped_language}"'
+                        f' hreflang="{escaped_language}"'
+                    )
+                if fallback_label:
+                    link_attributes += (
+                        ' title="'
+                        + html.escape(fallback_label, quote=True)
+                        + '"'
+                    )
+                badge = " " + _render_language_badge(
+                    language,
+                    fallback_label,
+                )
             cards.append(
                 '<li class="project-card">\n'
-                f'<a href="{html.escape(project["url"], quote=True)}">'
-                f'{html.escape(project["title"])}</a>'
+                f'<a href="{html.escape(project["url"], quote=True)}"'
+                f'{link_attributes}>'
+                f'{html.escape(project["title"])}</a>{badge}'
                 f"{description_html}"
                 f"{tags_html}\n"
                 "</li>"
@@ -1300,13 +1463,25 @@ def _build_section_home_data(
     if not section_home_pages:
         return {}
 
-    inlinks_by_target: dict[str, set[str]] = {}
+    logical_inlinks: dict[str, set[str]] = {}
     for source_id, target_counts in out_counts.items():
+        source_page = pages.get(source_id)
+        if source_page is None:
+            continue
         for target_id in target_counts:
-            inlinks_by_target.setdefault(target_id, set()).add(source_id)
+            target_page = pages.get(target_id)
+            if target_page is not None:
+                target_logical_id = target_page.logical_id
+            elif target_id in virtual_info:
+                target_logical_id = virtual_info[target_id].logical_id
+            else:
+                continue
+            logical_inlinks.setdefault(target_logical_id, set()).add(
+                source_page.logical_id
+            )
 
-    real_groups: dict[tuple[str, str], list[_Page]] = {}
-    page_groups: dict[str, tuple[str, str]] = {}
+    real_variants: dict[str, dict[str, _Page]] = {}
+    section_real_ids: dict[str, set[str]] = {}
     for page in prepared_posts:
         if page.is_homepage:
             continue
@@ -1316,90 +1491,199 @@ def _build_section_home_data(
         section = parts[0]
         if structure.section_type(section) not in {"article", "project"}:
             continue
-        key = (section, page.language if i18n is not None else "und")
-        if key not in section_home_pages:
-            continue
-        real_groups.setdefault(key, []).append(page)
-        page_groups[page.page_id] = key
+        real_variants.setdefault(page.logical_id, {})[
+            page.language
+        ] = page
+        section_real_ids.setdefault(section, set()).add(page.logical_id)
 
-    virtual_groups: dict[tuple[str, str], list[str]] = {}
-    for target_id in virtual_info:
-        source_groups = {
-            page_groups[source_id]
-            for source_id in inlinks_by_target.get(target_id, set())
-            if source_id in page_groups
+    virtual_variants: dict[str, dict[str, str]] = {}
+    for target_id, resolved in virtual_info.items():
+        language = resolved.language if i18n is not None else "und"
+        virtual_variants.setdefault(resolved.logical_id, {})[
+            language
+        ] = target_id
+
+    configs_by_logical: dict[str, Any] = {}
+
+    def get_project_config(logical_id: str) -> Any:
+        if logical_id not in configs_by_logical:
+            configs_by_logical[logical_id] = (
+                project_configs.get(logical_id)
+                if project_configs is not None
+                else None
+            )
+        return configs_by_logical[logical_id]
+
+    sections_with_homes = sorted(
+        {section for section, _ in section_home_pages}
+    )
+
+    section_cover_selected: dict[str, list[str]] = {}
+    project_statuses: dict[str, str] = {}
+    project_status_warnings: dict[str, list[str]] = {}
+
+    for section in sections_with_homes:
+        real_ids = section_real_ids.get(section, set())
+        if not real_ids:
+            continue
+
+        virtual_candidates = {
+            logical_id
+            for logical_id in virtual_variants
+            if logical_id not in real_variants
+            and (logical_inlinks.get(logical_id, set()) & real_ids)
         }
-        for key in sorted(source_groups):
-            virtual_groups.setdefault(key, []).append(target_id)
-
-    result: dict[tuple[str, str], _SectionHomeData] = {}
-    for key in sorted(section_home_pages):
-        section, language = key
-        section_type = structure.section_type(section)
-        homepage = section_home_pages[key]
-        real_pages = real_groups.get(key, [])
-        if not real_pages:
-            continue
-
-        real_ids = {page.page_id for page in real_pages}
-        node_info: dict[str, tuple[bool, str, Path, str]] = {}
         candidates: list[CoverCandidate] = []
-        cover_sets: dict[str, frozenset[str]] = {}
-
-        for page in real_pages:
-            covers = set(inlinks_by_target.get(page.page_id, set()))
+        for logical_id in sorted(real_ids):
+            covers = set(logical_inlinks.get(logical_id, set()))
             covers &= real_ids
-            covers.add(page.page_id)
-            frozen = frozenset(covers)
-            cover_sets[page.page_id] = frozen
-            node_info[page.page_id] = (
-                True,
-                page.title,
-                page.output_dir,
-                page.logical_id,
-            )
+            covers.add(logical_id)
             candidates.append(
                 CoverCandidate(
-                    candidate_id=page.page_id,
-                    covers=frozen,
+                    candidate_id=logical_id,
+                    covers=frozenset(covers),
                     is_real=True,
-                    sort_key=(page.title.casefold(), page.logical_id),
+                    sort_key=(logical_id,),
                 )
             )
-
-        for target_id in sorted(virtual_groups.get(key, [])):
-            resolved = virtual_info[target_id]
-            title = virtual_titles[target_id]
-            covers = (
-                inlinks_by_target.get(target_id, set()) & real_ids
-            )
-            frozen = frozenset(covers)
-            cover_sets[target_id] = frozen
-            node_info[target_id] = (
-                False,
-                title,
-                Path(target_id),
-                resolved.logical_id,
-            )
+        for logical_id in sorted(virtual_candidates):
+            covers = logical_inlinks.get(logical_id, set()) & real_ids
+            if not covers:
+                continue
             candidates.append(
                 CoverCandidate(
-                    candidate_id=target_id,
-                    covers=frozen,
+                    candidate_id=logical_id,
+                    covers=frozenset(covers),
                     is_real=False,
-                    sort_key=(title.casefold(), resolved.logical_id),
+                    sort_key=(logical_id,),
                 )
             )
-
         selected = minimum_cover(candidates, real_ids)
         if selected is None:
             raise GeneratorError(
-                f"{section}: could not calculate a cover for language "
-                f"{language!r}"
+                f"{section}: could not calculate a cover"
             )
-        selected_set = set(selected)
+        section_cover_selected[section] = selected
+
+        if structure.section_type(section) == "project":
+            warnings: list[str] = []
+            for logical_id in sorted(real_ids):
+                config = get_project_config(logical_id)
+                status = config.status if config is not None else ""
+                if status not in {"active", "complete", "thinking"}:
+                    status = "uncategorized"
+                    representative = sorted(
+                        real_variants[logical_id].values(),
+                        key=lambda page: (page.language, page.page_id),
+                    )[0]
+                    warnings.append(
+                        f"{representative.source_path}: project status is "
+                        "missing; placed under 'uncategorized'"
+                    )
+                project_statuses[logical_id] = status
+            project_status_warnings[section] = warnings
+
+    result: dict[tuple[str, str], _SectionHomeData] = {}
+    reported_project_warnings: set[str] = set()
+    for key in sorted(section_home_pages):
+        section, requested_language = key
+        section_type = structure.section_type(section)
+        homepage = section_home_pages[key]
+        real_ids = section_real_ids.get(section, set())
+        if not real_ids or section not in section_cover_selected:
+            continue
+        if section in reported_project_warnings:
+            section_warnings: list[str] = []
+        else:
+            section_warnings = project_status_warnings.get(section, [])
+            reported_project_warnings.add(section)
+
+        def select_page(logical_id: str) -> _Page:
+            return _select_real_variant(
+                real_variants[logical_id],
+                requested_language,
+                i18n,
+            )
+
+        def available_languages(logical_id: str) -> tuple[str, ...]:
+            return _ordered_available_languages(
+                set(real_variants[logical_id]),
+                i18n,
+            )
+
+        def fallback_metadata(
+            actual_language: str,
+        ) -> tuple[bool, str, str]:
+            is_fallback = (
+                i18n is not None
+                and actual_language != requested_language
+            )
+            if not is_fallback:
+                return False, actual_language, ""
+            return (
+                True,
+                actual_language,
+                _language_fallback_text(
+                    i18n,
+                    requested_language,
+                    actual_language,
+                ),
+            )
+
+        def make_real_link(logical_id: str) -> _HomeLink:
+            page = select_page(logical_id)
+            is_fallback, actual_language, fallback_label = (
+                fallback_metadata(page.language)
+            )
+            return _HomeLink(
+                target_id=page.page_id,
+                title=page.title,
+                href=relative_page_url(
+                    homepage.output_dir,
+                    page.output_dir,
+                ),
+                published_at=page.published_at,
+                language=actual_language,
+                requested_language=requested_language,
+                is_language_fallback=is_fallback,
+                available_languages=available_languages(logical_id),
+                fallback_label=fallback_label,
+            )
+
+        def make_virtual_link(logical_id: str) -> _HomeLink:
+            variants = virtual_variants[logical_id]
+            target_id, actual_language = _select_virtual_variant(
+                variants,
+                requested_language,
+                i18n,
+            )
+            is_fallback, actual_language, fallback_label = (
+                fallback_metadata(actual_language)
+            )
+            return _HomeLink(
+                target_id=target_id,
+                title=virtual_titles[target_id],
+                href=relative_page_url(
+                    homepage.output_dir,
+                    Path(target_id),
+                ),
+                language=actual_language,
+                requested_language=requested_language,
+                is_language_fallback=is_fallback,
+                available_languages=_ordered_available_languages(
+                    set(variants),
+                    i18n,
+                ),
+                fallback_label=fallback_label,
+            )
+
+        def make_link(logical_id: str) -> _HomeLink:
+            if logical_id in real_variants:
+                return make_real_link(logical_id)
+            return make_virtual_link(logical_id)
 
         recent_pages = sorted(
-            real_pages,
+            (select_page(logical_id) for logical_id in real_ids),
             key=lambda page: (
                 -(
                     page.published_at
@@ -1417,40 +1701,15 @@ def _build_section_home_data(
         )[:3]
 
         recent = [
-            _HomeLink(
-                target_id=page.page_id,
-                title=page.title,
-                href=relative_page_url(
-                    homepage.output_dir,
-                    page.output_dir,
-                ),
-                published_at=page.published_at,
-            )
-            for page in recent_pages
+            make_real_link(page.logical_id) for page in recent_pages
         ]
-
-        cover = []
-        for candidate_id in selected:
-            is_real, title, output_dir, _ = node_info[candidate_id]
-            cover.append(
-                _HomeLink(
-                    target_id=candidate_id,
-                    title=title,
-                    href=relative_page_url(
-                        homepage.output_dir,
-                        output_dir,
-                    ),
-                    published_at=(
-                        pages[candidate_id].published_at
-                        if is_real
-                        else None
-                    ),
-                )
-            )
+        cover = [
+            make_link(logical_id)
+            for logical_id in section_cover_selected[section]
+        ]
 
         project_groups: list[dict[str, Any]] = []
         all_project_tags: list[str] = []
-        section_warnings: list[str] = []
         if section_type == "project":
             grouped_projects: dict[str, list[dict[str, Any]]] = {
                 "active": [],
@@ -1460,7 +1719,7 @@ def _build_section_home_data(
             }
             seen_tags: set[str] = set()
             ordered_projects = sorted(
-                real_pages,
+                (select_page(logical_id) for logical_id in real_ids),
                 key=lambda page: (
                     -(
                         page.updated_at
@@ -1477,34 +1736,35 @@ def _build_section_home_data(
                 ),
             )
             for page in ordered_projects:
-                project_config = (
-                    project_configs.get(page.logical_id)
-                    if project_configs is not None
-                    else None
-                )
+                project_config = get_project_config(page.logical_id)
                 status = project_config.status if project_config else ""
+                group_key = project_statuses.get(
+                    page.logical_id,
+                    "uncategorized",
+                )
+                if status not in {"active", "complete", "thinking"}:
+                    group_key = "uncategorized"
+                config_language = (
+                    requested_language
+                    if i18n is not None
+                    else page.language
+                )
                 if project_config is not None:
-                    default_language = (
-                        i18n.default_language
-                        if i18n is not None
-                        else page.language
-                    )
-                    tags = project_config.tags_for(page.language)
+                    tags = project_config.tags_for(config_language)
                     description = project_config.description_for(
-                        page.language,
-                        default_language,
+                        config_language,
+                        (
+                            i18n.default_language
+                            if i18n is not None
+                            else page.language
+                        ),
                     )
                 else:
                     tags = list(page.metadata.tags)
                     description = page.metadata.description
-                if status in {"active", "complete", "thinking"}:
-                    group_key = status
-                else:
-                    group_key = "uncategorized"
-                    section_warnings.append(
-                        f"{page.source_path}: project status is missing; "
-                        "placed under 'uncategorized'"
-                    )
+                is_fallback, actual_language, fallback_label = (
+                    fallback_metadata(page.language)
+                )
                 grouped_projects[group_key].append(
                     {
                         "title": page.title,
@@ -1519,6 +1779,13 @@ def _build_section_home_data(
                         "page_id": page.page_id,
                         "published_at": page.published_at,
                         "updated_at": page.updated_at,
+                        "language": actual_language,
+                        "requested_language": requested_language,
+                        "is_language_fallback": is_fallback,
+                        "available_languages": list(
+                            available_languages(page.logical_id)
+                        ),
+                        "fallback_label": fallback_label,
                     }
                 )
                 for tag in tags:
@@ -1544,12 +1811,12 @@ def _build_section_home_data(
 
         result[key] = _SectionHomeData(
             section=section,
-            language=language,
+            language=requested_language,
             homepage=homepage,
             section_type=section_type,
             recent=recent,
             cover=cover,
-            cover_ids=selected_set,
+            cover_ids=set(section_cover_selected[section]),
             project_groups=project_groups,
             all_project_tags=all_project_tags,
             warnings=section_warnings,
@@ -2142,6 +2409,8 @@ def _build_inlinks_html(
             str,
             str,
             list[tuple[str, tuple[tuple[int, int], ...]]],
+            str,
+            str,
         ]
     ] = []
 
@@ -2172,6 +2441,20 @@ def _build_inlinks_html(
             pages,
             i18n,
         )
+        source_language = (
+            source.language
+            if source.language and source.language != language
+            else ""
+        )
+        source_language_text = (
+            _inlink_language_text(
+                i18n,
+                language,
+                source_language,
+            )
+            if source_language
+            else ""
+        )
         entries.append(
             (
                 -float(relation_score),
@@ -2180,6 +2463,8 @@ def _build_inlinks_html(
                 title,
                 href,
                 contexts,
+                source_language,
+                source_language_text,
             )
         )
 
@@ -2199,9 +2484,15 @@ def _build_inlinks_html(
             f"{_render_inlink_context(context, spans)}</blockquote>"
             for context, spans in entry[5]
         )
+        language_badge = ""
+        if entry[6]:
+            language_badge = " " + _render_language_badge(
+                entry[6],
+                entry[7],
+            )
         item_parts.append(
             f'<li><a href="{html.escape(entry[4], quote=True)}">'
-            f"{html.escape(entry[3])}</a>{context_html}</li>"
+            f"{html.escape(entry[3])}</a>{language_badge}{context_html}</li>"
         )
     items = "\n".join(item_parts)
     return (
@@ -2429,7 +2720,7 @@ class SiteGenerator:
         warnings: list[str] = []
         pages: dict[str, _Page] = {}
         prepared_posts: list[_Page] = []
-        active_section_languages: set[tuple[str, str]] = set()
+        active_sections: set[str] = set()
         section_home_languages: set[tuple[str, str]] = set()
 
         for discovered in discovered_posts:
@@ -2541,9 +2832,7 @@ class SiteGenerator:
                     and structure.section_type(source_section)
                     in {"article", "project"}
                 ):
-                    active_section_languages.add(
-                        (source_section, homepage_requirement_language)
-                    )
+                    active_sections.add(source_section)
 
             page_id = _page_id_from_output_dir(output_dir)
             page = _Page(
@@ -2565,8 +2854,19 @@ class SiteGenerator:
             pages[page_id] = page
             prepared_posts.append(page)
 
+        if i18n is None:
+            required_section_homes = {
+                (section_name, "und")
+                for section_name in active_sections
+            }
+        else:
+            required_section_homes = {
+                (section_name, language)
+                for section_name in active_sections
+                for language in i18n.language_codes
+            }
         missing_section_homes = sorted(
-            active_section_languages - section_home_languages
+            required_section_homes - section_home_languages
         )
         for section_name, requirement_language in missing_section_homes:
             if i18n is None:
@@ -2848,6 +3148,15 @@ class SiteGenerator:
                         "url": entry.href,
                         "target_id": entry.target_id,
                         "published_at": entry.published_at,
+                        "language": entry.language,
+                        "requested_language": entry.requested_language,
+                        "is_language_fallback": (
+                            entry.is_language_fallback
+                        ),
+                        "available_languages": list(
+                            entry.available_languages
+                        ),
+                        "fallback_label": entry.fallback_label,
                     }
                     for entry in data.recent
                 ],
@@ -2856,6 +3165,16 @@ class SiteGenerator:
                         "title": entry.title,
                         "url": entry.href,
                         "target_id": entry.target_id,
+                        "published_at": entry.published_at,
+                        "language": entry.language,
+                        "requested_language": entry.requested_language,
+                        "is_language_fallback": (
+                            entry.is_language_fallback
+                        ),
+                        "available_languages": list(
+                            entry.available_languages
+                        ),
+                        "fallback_label": entry.fallback_label,
                     }
                     for entry in cover_entries
                 ],

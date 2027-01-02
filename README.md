@@ -63,38 +63,74 @@ https://www.youtube.com/embed/VIDEO_ID
 `t` / `start` timestamps are preserved. URLs inside code, math, or explicit
 Markdown links are left untouched.
 
+## Furigana (ruby)
+
+Markdown supports a short ruby syntax. Write:
+
+```markdown
+{漢字|かんじ}
+```
+
+It renders as:
+
+```html
+<ruby>漢字<rt>かんじ</rt></ruby>
+```
+
+Use `{漢字\|かんじ}` inside Markdown pipe tables so the separator is not
+treated as a table column. Raw HTML `<ruby>` tags continue to work as well.
+The base text is used for page titles, heading text and anchors, and inlink
+sentence contexts.
+
 ## Section homepages
 
-`article` and `project` sections automatically get a generated homepage.
-A manual `<section>/home/<language>.md|html` file is optional and supplies
-custom intro content for a hybrid page.
+`article` and `project` sections with at least one post automatically get a
+generated homepage for every configured language. A manual
+`<section>/home/<language>.md|html` file is optional and supplies custom intro
+content for a hybrid page; missing homepages are still generated for the
+other configured languages.
 
-- `article` homepages show the latest 3 real posts by Git publication time and
+- Homepage entries treat language variants as one logical post. For each
+  requested language, ieum selects the requested variant, then the site
+  default language, then the first available configured language. A fallback
+  entry links directly to the selected page and shows a language badge with
+  accessible fallback text.
+- `article` homepages show the latest 3 logical posts by Git publication time and
   minimum-cover navigation.
   Recent posts remain part of the cover universe and do not count as
   preselected cover entries.
-- `project` homepages group projects by `status`:
+- `project` homepages group logical projects by `status`:
   `active`, `complete`, `thinking`, then `uncategorized`.
   Shared project settings live in `projects/<project>/config.yaml` with
   localized `tags` and `description`. Project cards show localized
-  descriptions and tag chips; tag filtering UI is not included.
+  descriptions and tag chips for the requested language; tag filtering UI is
+  not included. Project cards use the same language fallback as other
+  homepage entries.
 - Cover navigation is the exact minimum set cover where a page covers itself
-  and its direct same-language inlinks. Virtual pages are cover candidates
-  but are not required to be covered. Cover entries are sorted by coverage
-  score first; real/virtual status does not affect ordering.
+  and its direct inlinks across languages. Language variants are one logical
+  node. Virtual pages are cover candidates but are not required to be
+  covered. Cover entries are sorted by coverage score first; real/virtual
+  status does not affect ordering.
 - Displayed inlinks are compressed by removing redundant edges while
   preserving transitive reachability. Virtual pages and cycles participate
   normally, so compression never hides a page or source. When a parent inlink
   represents compressed child inlinks, its displayed relation score sums the
   scores of those represented children. Each displayed inlink also includes
   the unique source sentence(s) that mention the target. Cross-language
-  references are included, and the mentioning word is rendered bold.
+  references are included, the mentioning word is rendered bold, and
+  cross-language sources show a language badge.
 - Manual homepages can place generated blocks with
   `<!-- ieum:recent-posts -->`, `<!-- ieum:cover-posts -->`, or
   `<!-- ieum:project-groups -->`; otherwise they are appended automatically.
 - Templates receive `section_type`, `is_section_home`, `recent_posts`,
-  `cover_posts`, `project_groups`, and `all_project_tags`.
+  `cover_posts`, `project_groups`, and `all_project_tags`. Homepage entry
+  contexts include `language`, `requested_language`,
+  `is_language_fallback`, `available_languages`, and `fallback_label`.
 - Generated pages expose `section_home_url` in template context.
+
+Supported i18n UI strings for these labels include `language_fallback` with
+`{requested}` and `{language}` placeholders, and `inlink_language` with a
+`{language}` placeholder.
 
 ## Server
 

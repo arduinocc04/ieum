@@ -6,7 +6,7 @@
 - Write source files as UTF-8.
 - Determine page and section types from source paths and `config/structure.yaml`, never from metadata.
 - Files in sections with type `page` do not parse metadata; treat the entire file as the page body.
-- Sections with type `article` or `project` must provide a homepage under `<section>/home/` for every active language.
+- Sections with type `article` or `project` automatically get generated homepages for every configured language once they contain at least one post. Manual homepages under `<section>/home/` are optional hybrid content.
 - Write `description` as plain text. Do not include Markdown, LaTeX, or HTML in it.
 - Use only the metadata fields listed below. Unknown fields are ignored with a warning.
 - Do not add `date`, `updated`, or `slug` fields.
@@ -91,6 +91,7 @@ lang: ko
 - Multiple `.tex` files without `main.tex` are treated as fragments unless their filename stems are configured language codes.
 - Markdown files and `main.tex` may coexist in a directory.
 - Bare YouTube URLs in Markdown render as responsive embeds; URLs inside code, math, and explicit Markdown links remain normal content.
+- Markdown ruby/furigana uses `{base|reading}` and renders as `<ruby>base<rt>reading</rt></ruby>`. Inside pipe tables, write `{base\|reading}`. Base text is used for titles, heading text and anchors, and inlink sentence contexts. Code spans, math, escaped braces, and invalid forms remain literal.
 - Images are copied preserving their source-relative paths. Images beside a filename-based page are also copied beside its `index.html`.
 - Do not create posts whose generated `index.html` paths collide.
 
@@ -168,7 +169,7 @@ Place homepage sources under `config/home/`.
 
 ### Section homepages
 
-An `article` or `project` section with pages in a language automatically gets a generated section homepage. A manual homepage under `<source>/<section>/home/` is optional and supplies custom content in a hybrid page.
+An `article` or `project` section with at least one real page automatically gets a generated section homepage for every configured site language. Without i18n, it gets one homepage at the section root. A manual homepage under `<source>/<section>/home/` is optional and supplies custom content in a hybrid page; generated homepages still fill in any remaining configured languages.
 
 - i18n layouts:
   - `<section>/home/<lang>.md` or `<section>/home/<lang>.html` outputs `/<lang>/<section>/index.html`.
@@ -178,19 +179,22 @@ An `article` or `project` section with pages in a language automatically gets a 
 - Section homepage files are page-style and do not use metadata.
 - Markdown section homepages use the section template; HTML section homepages are written directly.
 - Generated section homepages combine manual content with:
-  - for `article` sections: the recent 3 real posts ordered by Git publication time and minimum-cover navigation;
-  - for `project` sections: projects grouped by shared `config.yaml` status in the order `active`, `complete`, `thinking`, then `uncategorized`, with localized descriptions and tag chips;
+  - for `article` sections: the recent 3 logical posts ordered by Git publication time and minimum-cover navigation;
+  - for `project` sections: logical projects grouped by shared `config.yaml` status in the order `active`, `complete`, `thinking`, then `uncategorized`, with descriptions and tag chips for the requested language;
   - optional insertion markers: `<!-- ieum:recent-posts -->`, `<!-- ieum:cover-posts -->`, and `<!-- ieum:project-groups -->`.
+- Language variants of one page are a single logical post. For a requested homepage language, choose the variant in this order: requested language, site default language, first available configured language, then any remaining available language.
+- Recent posts, cover entries, and project cards include logical posts that lack the requested language. Fallback entries link directly to the actual selected page and display its language badge with accessible fallback text.
 - Recent posts are shown separately and do not reduce or count as precomputed cover entries.
-- The minimum cover uses real posts as required targets and both real and virtual posts as candidates. A candidate covers itself and its direct same-language inlinks. Virtual posts may cover real posts that reference them but are not themselves required to be covered.
+- The minimum cover uses all real logical posts in the section as required targets and both real and virtual logical posts as candidates. A candidate covers itself and its direct inlinks across languages. Virtual posts may cover real posts that reference them but are not themselves required to be covered.
 - Cover entries and inlinks are ordered by score first; real/virtual status is not a sorting priority.
 - Displayed inlinks are a reachability-preserving subset of raw inlinks: redundant edges may be removed through intermediate pages, but every raw inlink source remains reachable from the target page. A parent inlink that represents compressed child inlinks sums their scores for display sorting. Each displayed inlink includes the unique source sentence(s) where the target was mentioned.
-- Inlinks include same-language and cross-language references.
+- Inlinks include same-language and cross-language references. Cross-language sources display a language badge.
 - Every non-homepage post receives `section_home_url` in template context for implicit navigation back to its section homepage.
-- Templates receive `is_section_home`, `section_type`, `recent_posts`, `cover_posts`, `project_groups`, and `all_project_tags`.
+- Templates receive `is_section_home`, `section_type`, `recent_posts`, `cover_posts`, `project_groups`, and `all_project_tags`. Homepage entry contexts include `language`, `requested_language`, `is_language_fallback`, `available_languages`, and `fallback_label`.
+- i18n UI strings may define `language_fallback` with `{requested}` and `{language}` placeholders, and `inlink_language` with a `{language}` placeholder.
 - Supporting files beside a language-directory homepage are copied beside the generated section homepage.
 - The `home/` directory is reserved and is not treated as a normal child page.
-- Each required section/language pair may have exactly one homepage source. Conflicts are errors.
+- Each section/language pair may have at most one manual homepage source. Conflicts are errors.
 - Empty sections do not get a generated homepage.
 - `page` sections do not use `home/`; their regular page already maps to the section root.
 

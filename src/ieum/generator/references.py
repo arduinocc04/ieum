@@ -236,6 +236,41 @@ def _wiki_inline_rule(state: Any, silent: bool) -> bool:
     return True
 
 
+def _ruby_inline_rule(state: Any, silent: bool) -> bool:
+    source = state.src
+    start = state.pos
+    if source[start] != "{":
+        return False
+
+    end = source.find("}", start + 1, state.posMax)
+    if end == -1:
+        return False
+
+    content = source[start + 1 : end]
+    if (
+        "\n" in content
+        or "\r" in content
+        or "{" in content
+        or content.count("|") != 1
+    ):
+        return False
+
+    raw_base, raw_reading = content.split("|", 1)
+    base = raw_base.strip()
+    reading = raw_reading.strip()
+    if not base or not reading:
+        return False
+
+    if not silent:
+        token = state.push("ruby", "", 0)
+        token.content = source[start : end + 1]
+        token.meta = {"base": base, "reading": reading}
+        token.markup = "{"
+
+    state.pos = end + 1
+    return True
+
+
 def _wiki_block_rule(state: Any) -> None:
     tokens = state.tokens
     index = 0
@@ -341,6 +376,8 @@ def _attach_reference_contexts(tokens: list[Any]) -> None:
                 piece = child.content or ""
             elif child_type == "youtube_embed":
                 piece = child.content or ""
+            elif child_type == "ruby":
+                piece = str(child.meta.get("base", ""))
             elif child_type in {"wiki_link", "wiki_embed"}:
                 reference = child.meta.get("reference")
                 if reference is None:
@@ -459,11 +496,24 @@ def _render_youtube_token(
     )
 
 
+def _render_ruby_token(
+    tokens: Any,
+    index: int,
+    options: Any,
+    env: Any,
+) -> str:
+    meta = tokens[index].meta
+    base = html.escape(meta["base"])
+    reading = html.escape(meta["reading"])
+    return f"<ruby>{base}<rt>{reading}</rt></ruby>"
+
+
 def create_markdown_parser() -> MarkdownIt:
     md = MarkdownIt().enable("table").use(
         texmath_plugin, delimiters="dollars"
     )
     md.inline.ruler.before("html_inline", "ieum_wiki", _wiki_inline_rule)
+    md.inline.ruler.before("html_inline", "ieum_ruby", _ruby_inline_rule)
     md.core.ruler.after("inline", "ieum_wiki_blocks", _wiki_block_rule)
     md.core.ruler.after(
         "ieum_wiki_blocks",
@@ -473,6 +523,7 @@ def create_markdown_parser() -> MarkdownIt:
     md.renderer.rules["wiki_link"] = _render_wiki_token
     md.renderer.rules["wiki_embed"] = _render_wiki_token
     md.renderer.rules["youtube_embed"] = _render_youtube_token
+    md.renderer.rules["ruby"] = _render_ruby_token
     return md
 
 

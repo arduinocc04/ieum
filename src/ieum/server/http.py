@@ -143,6 +143,23 @@ class SiteRequestHandler(BaseHTTPRequestHandler):
         if candidate.is_dir():
             index = candidate / "index.html"
             if not index.is_file():
+                if routes.has_i18n:
+                    parsed_route = _parse_i18n_route(path, routes)
+                    if parsed_route is not None:
+                        requested_language, logical_id = parsed_route
+                        fallback = routes.resolve_page(
+                            logical_id,
+                            requested_language,
+                        )
+                        if fallback is not None and fallback != path:
+                            if fetch_mode in _FETCH_MODES:
+                                self._not_found(head=head)
+                                return
+                            self._redirect(
+                                fallback + _query_suffix(query),
+                                307,
+                            )
+                            return
                 self._not_found(head=head)
                 return
             if not path.endswith("/"):

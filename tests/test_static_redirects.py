@@ -87,8 +87,18 @@ class StaticRedirectTests(unittest.TestCase):
             en_blog_home = (
                 output / "en" / "blog" / "index.html"
             ).read_text(encoding="utf-8")
+            self.assertIn("Post", en_blog_home)
             self.assertIn(
-                'window.location.replace("../../ko/blog/index.html")',
+                'href="../../ko/blog/post/index.html"',
+                en_blog_home,
+            )
+            self.assertIn(
+                "Not available in en; showing ko",
+                en_blog_home,
+            )
+            self.assertIn(">KO</span>", en_blog_home)
+            self.assertNotIn(
+                "window.location.replace",
                 en_blog_home,
             )
 
@@ -96,9 +106,27 @@ class StaticRedirectTests(unittest.TestCase):
                 output / "ko" / "projects" / "index.html"
             ).read_text(encoding="utf-8")
             self.assertIn(
-                'window.location.replace("../../en/projects/index.html")',
+                'href="../../en/projects/app/index.html"',
                 ko_projects_home,
             )
+            self.assertIn(">EN</span>", ko_projects_home)
+            self.assertIn(
+                "Not available in ko; showing en",
+                ko_projects_home,
+            )
+            self.assertNotIn(
+                "window.location.replace",
+                ko_projects_home,
+            )
+
+            jp_blog_home = (
+                output / "jp" / "blog" / "index.html"
+            ).read_text(encoding="utf-8")
+            self.assertIn(
+                'href="../../ko/blog/post/index.html"',
+                jp_blog_home,
+            )
+            self.assertIn(">KO</span>", jp_blog_home)
 
             ko_about = (
                 output / "ko" / "about" / "index.html"
@@ -130,11 +158,19 @@ class StaticRedirectTests(unittest.TestCase):
             self.assertIn("index.html", relative_redirects)
             self.assertIn("en/index.html", relative_redirects)
             self.assertIn("jp/index.html", relative_redirects)
-            self.assertIn("en/blog/index.html", relative_redirects)
-            self.assertIn("ko/projects/index.html", relative_redirects)
             self.assertIn("ko/about/index.html", relative_redirects)
             self.assertIn(
                 "en/blog/post/index.html",
+                relative_redirects,
+            )
+            self.assertNotIn("en/blog/index.html", relative_redirects)
+            self.assertNotIn("jp/blog/index.html", relative_redirects)
+            self.assertNotIn(
+                "ko/projects/index.html",
+                relative_redirects,
+            )
+            self.assertNotIn(
+                "jp/projects/index.html",
                 relative_redirects,
             )
 
@@ -147,7 +183,15 @@ class StaticRedirectTests(unittest.TestCase):
             result = SiteGenerator.generate(source, output)
 
             self.assertFalse((output / "index.html").exists())
-            self.assertFalse((output / "en" / "blog" / "index.html").exists())
+            self.assertFalse((output / "en" / "index.html").exists())
+            en_blog_home = (
+                output / "en" / "blog" / "index.html"
+            ).read_text(encoding="utf-8")
+            self.assertIn("Post", en_blog_home)
+            self.assertNotIn(
+                "window.location.replace",
+                en_blog_home,
+            )
             self.assertEqual(result.redirect_pages, [])
 
 
