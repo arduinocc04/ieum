@@ -102,6 +102,19 @@ inlink sentence contexts. The rendered title markup is available as
 <h1>{{ title_html }}</h1>
 ```
 
+## Writing mode
+
+Pages default to horizontal left-to-right text. Set `writing_mode` in
+metadata to choose vertical right-to-left writing:
+
+```yaml
+writing_mode: vertical-rl
+```
+
+Supported values are `horizontal-lr` (the default) and `vertical-rl`.
+The built-in HTML wrapper applies the corresponding CSS writing mode, and
+templates receive `writing_mode` directly and as `metadata.writing_mode`.
+
 ## Section homepages
 
 `article` and `project` sections with at least one post automatically get a

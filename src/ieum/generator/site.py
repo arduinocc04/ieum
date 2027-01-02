@@ -1046,6 +1046,14 @@ def _render_page(
     if body_block:
         body_block += "\n"
 
+    writing_mode_style = ""
+    if metadata.writing_mode == "vertical-rl":
+        writing_mode_style = (
+            "<style>\n"
+            "html { writing-mode: vertical-rl; }\n"
+            "</style>\n"
+        )
+
     return (
         "<!DOCTYPE html>\n"
         f'<html lang="{escaped_lang}">\n'
@@ -1054,6 +1062,7 @@ def _render_page(
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f"<title>{escaped_title}</title>"
         f"{description_meta}\n"
+        f"{writing_mode_style}"
         "</head>\n"
         "<body>\n"
         "<article>\n"
@@ -1976,6 +1985,7 @@ def _render_final_page(
             "is_virtual": is_virtual,
             "section_home_url": section_home_url,
             "metadata": metadata,
+            "writing_mode": metadata.writing_mode,
             "content": Markup(content_html),
             "inlinks": Markup(inlinks_html),
         }

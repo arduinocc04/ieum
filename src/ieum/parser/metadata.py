@@ -6,7 +6,13 @@ from typing import Any, Literal, Optional, Union
 import yaml
 
 
-_ALLOWED_FIELDS = frozenset({"description", "tags", "lang"})
+_ALLOWED_FIELDS = frozenset(
+    {"description", "tags", "lang", "writing_mode"}
+)
+_DEFAULT_WRITING_MODE = "horizontal-lr"
+_ALLOWED_WRITING_MODES = frozenset(
+    {_DEFAULT_WRITING_MODE, "vertical-rl"}
+)
 _LANG_PATTERN = re.compile(r"^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$")
 _TEX_METADATA_START = "% ieum:metadata"
 _TEX_METADATA_END = "% ieum:end"
@@ -17,6 +23,7 @@ class PostMetadata:
     lang: str = ""
     description: str = ""
     tags: list[str] = field(default_factory=list)
+    writing_mode: str = _DEFAULT_WRITING_MODE
 
 
 @dataclass
@@ -110,11 +117,28 @@ def _parse_and_validate_yaml(
             seen_tags.add(tag)
             tags.append(tag)
 
+    writing_mode: Any = data.get("writing_mode", _DEFAULT_WRITING_MODE)
+    if not isinstance(writing_mode, str):
+        raise _field_error(
+            source_path, "writing_mode", "must be a string"
+        )
+    if writing_mode not in _ALLOWED_WRITING_MODES:
+        raise _field_error(
+            source_path,
+            "writing_mode",
+            "must be one of "
+            + ", ".join(
+                repr(mode) for mode in sorted(_ALLOWED_WRITING_MODES)
+            )
+            + f" (got {writing_mode!r})",
+        )
+
     return (
         PostMetadata(
             lang=normalized_lang,
             description=description,
             tags=tags,
+            writing_mode=writing_mode,
         ),
         warnings,
     )

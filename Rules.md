@@ -30,11 +30,13 @@ Do not put titles in metadata.
 | `lang` | No | String | — | Non-empty BCP 47 tag, such as `ko`, `en`, or `en-US`. Lowercase the primary subtag. If omitted, i18n layouts derive it from the path or site default; otherwise generated HTML uses `und`. |
 | `description` | No | String | `""` | Optional summary. |
 | `tags` | No | List of strings | `[]` | Trim each tag, discard empty tags, and remove duplicates preserving first-seen order. |
+| `writing_mode` | No | String | `horizontal-lr` | Text flow direction. Use `horizontal-lr` or `vertical-rl`. |
 
 ```yaml
 description: "Markdown과 LaTeX 메타데이터를 하나의 규칙으로 관리한다."
 tags: [blog, latex]
 lang: ko
+writing_mode: vertical-rl
 ```
 
 ### Markdown metadata
@@ -44,6 +46,7 @@ lang: ko
 description: "Markdown과 LaTeX 메타데이터를 하나의 규칙으로 관리한다."
 tags: [blog, latex]
 lang: ko
+writing_mode: vertical-rl
 ---
 
 # 이음으로 블로그 쓰기
@@ -62,6 +65,7 @@ lang: ko
 % description: "Markdown과 LaTeX 메타데이터를 하나의 규칙으로 관리한다."
 % tags: [blog, latex]
 % lang: ko
+% writing_mode: vertical-rl
 % ieum:end
 \documentclass{oblivoir}
 \title{이음으로 블로그 쓰기}
@@ -80,6 +84,7 @@ lang: ko
 - Do not put metadata in included subfiles (`\input` or `\include`).
 - Do not use `\begin{comment}` for metadata.
 - `lang` is site metadata only; configure LaTeX language and packages in the `.tex` file.
+- `writing_mode` controls text flow. `horizontal-lr` is the default; `vertical-rl` renders vertical Japanese-style text. In the built-in HTML wrapper, `horizontal-lr` maps to CSS `horizontal-tb` and `vertical-rl` maps to CSS `vertical-rl`. Templates receive `writing_mode` at top level and as `metadata.writing_mode`.
 
 ## Content layout
 
