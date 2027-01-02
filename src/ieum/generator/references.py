@@ -9,7 +9,13 @@ from pathlib import Path
 from typing import Any, Callable, Literal, Optional
 
 from markdown_it import MarkdownIt
+from markdown_it.token import Token
 from mdit_py_plugins.texmath import texmath_plugin
+
+from ieum.generator.youtube import (
+    iter_youtube_urls,
+    render_youtube_embed,
+)
 
 
 ReferenceKind = Literal["link", "embed"]
@@ -248,6 +254,53 @@ def _wiki_block_rule(state: Any) -> None:
         index += 1
 
 
+def _youtube_rule(state: Any) -> None:
+    for token in state.tokens:
+        children = token.children
+        if not children:
+            continue
+
+        new_children: list[Any] = []
+        link_depth = 0
+        for child in children:
+            if child.type == "link_open":
+                link_depth += 1
+                new_children.append(child)
+                continue
+            if child.type == "link_close":
+                link_depth = max(0, link_depth - 1)
+                new_children.append(child)
+                continue
+            if child.type != "text" or link_depth > 0:
+                new_children.append(child)
+                continue
+
+            content = child.content
+            cursor = 0
+            for start, end, video_id, start_time in iter_youtube_urls(
+                content
+            ):
+                if start > cursor:
+                    before = Token("text", "", 0)
+                    before.content = content[cursor:start]
+                    new_children.append(before)
+                embed = Token("youtube_embed", "", 0)
+                embed.content = content[start:end]
+                embed.meta = {
+                    "video_id": video_id,
+                    "start": start_time,
+                }
+                new_children.append(embed)
+                cursor = end
+            if cursor == 0:
+                new_children.append(child)
+            elif cursor < len(content):
+                after = Token("text", "", 0)
+                after.content = content[cursor:]
+                new_children.append(after)
+        token.children = new_children
+
+
 def _render_wiki_token(
     tokens: Any,
     index: int,
@@ -260,14 +313,33 @@ def _render_wiki_token(
     return store.add_reference(owner_id, reference)
 
 
+def _render_youtube_token(
+    tokens: Any,
+    index: int,
+    options: Any,
+    env: Any,
+) -> str:
+    meta = tokens[index].meta
+    return render_youtube_embed(
+        meta["video_id"],
+        meta.get("start", 0),
+    )
+
+
 def create_markdown_parser() -> MarkdownIt:
     md = MarkdownIt().enable("table").use(
         texmath_plugin, delimiters="dollars"
     )
     md.inline.ruler.before("html_inline", "ieum_wiki", _wiki_inline_rule)
     md.core.ruler.after("inline", "ieum_wiki_blocks", _wiki_block_rule)
+    md.core.ruler.after(
+        "ieum_wiki_blocks",
+        "ieum_youtube",
+        _youtube_rule,
+    )
     md.renderer.rules["wiki_link"] = _render_wiki_token
     md.renderer.rules["wiki_embed"] = _render_wiki_token
+    md.renderer.rules["youtube_embed"] = _render_youtube_token
     return md
 
 

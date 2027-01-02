@@ -90,6 +90,7 @@ lang: ko
 - With i18n enabled, a Markdown or TeX filename matching a language code is a language-specific page for that directory. For example, `solution/en.tex` has logical ID `solution` and language `en`.
 - Multiple `.tex` files without `main.tex` are treated as fragments unless their filename stems are configured language codes.
 - Markdown files and `main.tex` may coexist in a directory.
+- Bare YouTube URLs in Markdown render as responsive embeds; URLs inside code, math, and explicit Markdown links remain normal content.
 - Images are copied preserving their source-relative paths. Images beside a filename-based page are also copied beside its `index.html`.
 - Do not create posts whose generated `index.html` paths collide.
 

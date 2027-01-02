@@ -48,6 +48,21 @@ Ambiguous shorthands emit a warning and fall back to a virtual page.
 When a real page later appears at a matching path, subsequent builds resolve
 there and stop generating the virtual page.
 
+## YouTube embeds
+
+Bare YouTube URLs in Markdown are automatically converted to responsive
+iframes. Supported forms include:
+
+```text
+https://www.youtube.com/watch?v=VIDEO_ID
+https://youtu.be/VIDEO_ID
+https://youtube.com/shorts/VIDEO_ID
+https://www.youtube.com/embed/VIDEO_ID
+```
+
+`t` / `start` timestamps are preserved. URLs inside code, math, or explicit
+Markdown links are left untouched.
+
 ## Section homepages
 
 `article` and `project` sections automatically get a generated homepage.

@@ -219,6 +219,8 @@ def _markdown_inline_plain_text(token: Any) -> str:
             )
         elif child_type == "image":
             parts.append(child.content or "")
+        elif child_type == "youtube_embed":
+            parts.append(child.content or "")
         elif child_type in {"wiki_link", "wiki_embed"}:
             reference = child.meta.get("reference")
             if reference is not None:
