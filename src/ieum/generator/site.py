@@ -55,6 +55,7 @@ from ieum.generator.structure import (
     find_structure_config,
     load_structure_config,
 )
+from ieum.generator.vertical import apply_vertical_typography
 from ieum.parser import MetadataError, MetadataReader, PostMetadata
 
 
@@ -3248,6 +3249,11 @@ class SiteGenerator:
                     and page.language == "ko"
                 ):
                     normalize_vertical_korean_punctuation(tokens)
+                if (
+                    page.metadata.writing_mode == "vertical-rl"
+                    and page.language in {"ko", "jp", "ja"}
+                ):
+                    apply_vertical_typography(tokens)
                 extracted_title = _extract_markdown_title(
                     tokens,
                     page.source_path,
