@@ -17,6 +17,11 @@ from markupsafe import Markup
 from ieum.converter.latex import polish_tex
 from ieum.generator.covers import CoverCandidate, minimum_cover
 from ieum.generator.dates import GitDateResolver
+from ieum.generator.aliases import (
+    AliasConfig,
+    find_alias_config,
+    load_alias_config,
+)
 from ieum.generator.references import (
     Reference,
     StoredReference,
@@ -126,6 +131,7 @@ class _ResolvedReference:
     concrete_id: str
     logical_id: str
     language: str
+    display_label: str = ""
 
 
 @dataclass(frozen=True)
@@ -2064,14 +2070,18 @@ def _render_latex_posts(
     return generated_images
 
 
-def _resolve_reference_target(
-    reference: Reference,
-    owner_page: _Page,
+def _resolve_real_i18n_target(
+    target: str,
+    *,
+    owner_language: str,
+    owner_source_path: Path,
     pages: dict[str, _Page],
-    i18n: Optional[I18nConfig],
-    warnings: Optional[list[str]] = None,
-) -> _ResolvedReference:
-    target = reference.target
+    i18n: I18nConfig,
+    warnings: Optional[list[str]],
+    explicit_language: Optional[str] = None,
+    display_target: Optional[str] = None,
+) -> tuple[Optional[_ResolvedReference], bool]:
+    warning_target = target if display_target is None else display_target
 
     def suffix_matches(
         language: Optional[str],
@@ -2117,98 +2127,181 @@ def _resolve_reference_target(
             )
         )
         warnings.append(
-            f"{owner_page.source_path}: ambiguous reference "
-            f"{target!r} matches {descriptions}"
+            f"{owner_source_path}: ambiguous reference "
+            f"{warning_target!r} matches {descriptions}"
         )
+
+    if explicit_language is not None:
+        exact_id = f"{explicit_language}/{target}"
+        if exact_id in pages:
+            return resolve_page(pages[exact_id]), False
+        matches = suffix_matches(explicit_language)
+        if len(matches) == 1:
+            return resolve_page(matches[0]), False
+        if len(matches) > 1:
+            warn_ambiguous(matches)
+            return None, True
+        return None, False
+
+    owner_candidate = f"{owner_language}/{target}"
+    if owner_candidate in pages:
+        return resolve_page(pages[owner_candidate]), False
+
+    default_candidate = f"{i18n.default_language}/{target}"
+    if default_candidate in pages:
+        return resolve_page(pages[default_candidate]), False
+
+    owner_matches = suffix_matches(owner_language)
+    if len(owner_matches) == 1:
+        return resolve_page(owner_matches[0]), False
+    if len(owner_matches) > 1:
+        warn_ambiguous(owner_matches)
+        return None, True
+
+    if i18n.default_language != owner_language:
+        default_matches = suffix_matches(i18n.default_language)
+        if len(default_matches) == 1:
+            return resolve_page(default_matches[0]), False
+        if len(default_matches) > 1:
+            warn_ambiguous(default_matches)
+            return None, True
+
+    global_matches = suffix_matches(None)
+    if len(global_matches) == 1:
+        return resolve_page(global_matches[0]), False
+    if len(global_matches) > 1:
+        warn_ambiguous(global_matches)
+        return None, True
+
+    return None, False
+
+
+def _resolve_reference_target(
+    reference: Reference,
+    owner_page: _Page,
+    pages: dict[str, _Page],
+    i18n: Optional[I18nConfig],
+    warnings: Optional[list[str]] = None,
+    alias_config: Optional[AliasConfig] = None,
+) -> _ResolvedReference:
+    target = reference.target
 
     if i18n is None:
         if target in pages:
             page = pages[target]
-            return resolve_page(page)
-        matches = suffix_matches(None)
+            return _ResolvedReference(
+                concrete_id=page.page_id,
+                logical_id=page.logical_id,
+                language=page.language,
+            )
+        suffix = "/" + target
+        matches = sorted(
+            (
+                page
+                for page in pages.values()
+                if page.logical_id == target
+                or page.logical_id.endswith(suffix)
+            ),
+            key=lambda page: (
+                page.logical_id,
+                page.language,
+                page.page_id,
+            ),
+        )
         if len(matches) == 1:
-            return resolve_page(matches[0])
-        if len(matches) > 1:
-            warn_ambiguous(matches)
+            page = matches[0]
+            return _ResolvedReference(
+                concrete_id=page.page_id,
+                logical_id=page.logical_id,
+                language=page.language,
+            )
+        if len(matches) > 1 and warnings is not None:
+            descriptions = ", ".join(
+                sorted(
+                    f"{page.language}:{page.logical_id}"
+                    for page in matches
+                )
+            )
+            warnings.append(
+                f"{owner_page.source_path}: ambiguous reference "
+                f"{target!r} matches {descriptions}"
+            )
         return _ResolvedReference(
             concrete_id=target,
             logical_id=target,
             language=owner_page.language,
         )
 
+    explicit_language: Optional[str] = None
+    logical_target = target
     if "/" in target:
         logical_part, language_part = target.rsplit("/", 1)
         if language_part in i18n.languages:
-            exact_id = f"{language_part}/{logical_part}"
-            if exact_id in pages:
-                return resolve_page(pages[exact_id])
-            matches = suffix_matches(language_part, logical_part)
-            if len(matches) == 1:
-                return resolve_page(matches[0])
-            if len(matches) > 1:
-                warn_ambiguous(matches)
-            return _ResolvedReference(
-                concrete_id=exact_id,
-                logical_id=logical_part,
-                language=language_part,
-            )
+            explicit_language = language_part
+            logical_target = logical_part
 
     owner_language = owner_page.language
-    owner_candidate = f"{owner_language}/{target}"
-    if owner_candidate in pages:
-        return _ResolvedReference(
-            concrete_id=owner_candidate,
-            logical_id=target,
-            language=owner_language,
+    resolved, ambiguous = _resolve_real_i18n_target(
+        logical_target,
+        owner_language=owner_language,
+        owner_source_path=owner_page.source_path,
+        pages=pages,
+        i18n=i18n,
+        warnings=warnings,
+        explicit_language=explicit_language,
+        display_target=target,
+    )
+    if resolved is not None:
+        return resolved
+
+    fallback_language = explicit_language or owner_language
+    fallback_logical_id = logical_target
+    display_label = ""
+
+    if not ambiguous and alias_config is not None:
+        alias_match = alias_config.resolve(
+            logical_target,
+            owner_language,
+            i18n.default_language,
         )
-
-    default_candidate = f"{i18n.default_language}/{target}"
-    if default_candidate in pages:
-        return _ResolvedReference(
-            concrete_id=default_candidate,
-            logical_id=target,
-            language=i18n.default_language,
-        )
-
-    owner_matches = suffix_matches(owner_language)
-    if len(owner_matches) == 1:
-        return resolve_page(owner_matches[0])
-    if len(owner_matches) > 1:
-        warn_ambiguous(owner_matches)
-        return _ResolvedReference(
-            concrete_id=owner_candidate,
-            logical_id=target,
-            language=owner_language,
-        )
-
-    if i18n.default_language != owner_language:
-        default_matches = suffix_matches(i18n.default_language)
-        if len(default_matches) == 1:
-            return resolve_page(default_matches[0])
-        if len(default_matches) > 1:
-            warn_ambiguous(default_matches)
-            return _ResolvedReference(
-                concrete_id=owner_candidate,
-                logical_id=target,
-                language=owner_language,
-            )
-
-    global_matches = suffix_matches(None)
-    if len(global_matches) == 1:
-        return resolve_page(global_matches[0])
-    if len(global_matches) > 1:
-        warn_ambiguous(global_matches)
+        if alias_match.ambiguous_ids:
+            if warnings is not None:
+                warnings.append(
+                    f"{owner_page.source_path}: ambiguous alias "
+                    f"{logical_target!r} matches "
+                    f"{', '.join(alias_match.ambiguous_ids)}"
+                )
+        elif alias_match.canonical_id is not None:
+            canonical_id = alias_match.canonical_id
+            if canonical_id != logical_target:
+                canonical_resolved, _ = _resolve_real_i18n_target(
+                    canonical_id,
+                    owner_language=owner_language,
+                    owner_source_path=owner_page.source_path,
+                    pages=pages,
+                    i18n=i18n,
+                    warnings=warnings,
+                    explicit_language=explicit_language,
+                    display_target=target,
+                )
+                if canonical_resolved is not None:
+                    return canonical_resolved
+            fallback_logical_id = canonical_id
+            if explicit_language is None and canonical_id != logical_target:
+                display_label = logical_target
 
     return _ResolvedReference(
-        concrete_id=owner_candidate,
-        logical_id=target,
-        language=owner_language,
+        concrete_id=f"{fallback_language}/{fallback_logical_id}",
+        logical_id=fallback_logical_id,
+        language=fallback_language,
+        display_label=display_label,
     )
 
 
 def _detect_embed_cycles(
     pages: dict[str, _Page],
     i18n: Optional[I18nConfig],
+    alias_config: Optional[AliasConfig] = None,
 ) -> None:
     adjacency: dict[str, list[str]] = {}
     for page_id, page in pages.items():
@@ -2217,7 +2310,11 @@ def _detect_embed_cycles(
             if reference.kind != "embed":
                 continue
             resolved = _resolve_reference_target(
-                reference, page, pages, i18n
+                reference,
+                page,
+                pages,
+                i18n,
+                alias_config=alias_config,
             )
             if resolved.concrete_id in pages:
                 targets.append(resolved.concrete_id)
@@ -2262,13 +2359,18 @@ def _expand_embeds_for_page(
     pages: dict[str, _Page],
     token_store: TokenStore,
     i18n: Optional[I18nConfig],
+    alias_config: Optional[AliasConfig] = None,
 ) -> str:
     def expand(html_text: str, stack: list[str]) -> str:
         def resolve_embed(stored: StoredReference) -> str:
             reference = stored.reference
             owner_page = pages.get(stored.owner_id, host_page)
             resolved = _resolve_reference_target(
-                reference, owner_page, pages, i18n
+                reference,
+                owner_page,
+                pages,
+                i18n,
+                alias_config=alias_config,
             )
             target_id = resolved.concrete_id
             if target_id not in pages:
@@ -2312,6 +2414,7 @@ def _expand_embeds_for_page(
 def _reference_counts(
     pages: dict[str, _Page],
     i18n: Optional[I18nConfig],
+    alias_config: Optional[AliasConfig] = None,
 ) -> dict[str, dict[str, int]]:
     counts: dict[str, dict[str, int]] = {}
 
@@ -2319,7 +2422,11 @@ def _reference_counts(
         page_counts: dict[str, int] = {}
         for reference in page.references:
             resolved = _resolve_reference_target(
-                reference, page, pages, i18n
+                reference,
+                page,
+                pages,
+                i18n,
+                alias_config=alias_config,
             )
             target_id = resolved.concrete_id
             if target_id == page_id:
@@ -2335,6 +2442,7 @@ def _reference_contexts_for_target(
     target_id: str,
     pages: dict[str, _Page],
     i18n: Optional[I18nConfig],
+    alias_config: Optional[AliasConfig] = None,
 ) -> list[tuple[str, tuple[tuple[int, int], ...]]]:
     spans_by_context: dict[str, list[tuple[int, int]]] = {}
     for reference in source_page.references:
@@ -2343,6 +2451,7 @@ def _reference_contexts_for_target(
             source_page,
             pages,
             i18n,
+            alias_config=alias_config,
         )
         if resolved.concrete_id != target_id:
             continue
@@ -2400,6 +2509,7 @@ def _build_inlinks_html(
     language: str,
     source_ids: Optional[set[str]] = None,
     source_scores: Optional[dict[str, int]] = None,
+    alias_config: Optional[AliasConfig] = None,
 ) -> str:
     entries: list[
         tuple[
@@ -2440,6 +2550,7 @@ def _build_inlinks_html(
             target_id,
             pages,
             i18n,
+            alias_config=alias_config,
         )
         source_language = (
             source.language
@@ -2512,6 +2623,7 @@ def _resolve_reference_for_host(
     pages: dict[str, _Page],
     i18n: Optional[I18nConfig],
     virtual_titles: dict[str, str],
+    alias_config: Optional[AliasConfig] = None,
 ) -> str:
     reference = stored.reference
     if reference.kind == "embed":
@@ -2519,7 +2631,11 @@ def _resolve_reference_for_host(
 
     owner_page = pages.get(stored.owner_id, host_page)
     resolved = _resolve_reference_target(
-        reference, owner_page, pages, i18n
+        reference,
+        owner_page,
+        pages,
+        i18n,
+        alias_config=alias_config,
     )
     target_id = resolved.concrete_id
     target_page = pages.get(target_id)
@@ -2546,6 +2662,8 @@ def _resolve_reference_for_host(
     )
     if reference.label:
         label = reference.label
+    elif resolved.display_label:
+        label = resolved.display_label
     elif target_page is not None:
         label = target_page.title
     else:
@@ -2623,6 +2741,21 @@ class SiteGenerator:
                 i18n = load_i18n_config(config_path)
             except ValueError as exc:
                 raise GeneratorError(str(exc)) from exc
+
+        alias_config: Optional[AliasConfig] = None
+        if i18n is not None:
+            alias_config_path = find_alias_config(
+                source_root,
+                config_path,
+            )
+            if alias_config_path is not None:
+                try:
+                    alias_config = load_alias_config(
+                        alias_config_path,
+                        i18n,
+                    )
+                except ValueError as exc:
+                    raise GeneratorError(str(exc)) from exc
 
         structure_path = find_structure_config(source_root, config_path)
         structure: Optional[StructureConfig] = None
@@ -2974,7 +3107,7 @@ class SiteGenerator:
             else:
                 page.content_html = page.raw_html or ""
 
-        _detect_embed_cycles(pages, i18n)
+        _detect_embed_cycles(pages, i18n, alias_config)
 
         generated_images = _render_latex_posts(
             latex_posts,
@@ -2982,7 +3115,7 @@ class SiteGenerator:
             token_store,
         )
 
-        out_counts = _reference_counts(pages, i18n)
+        out_counts = _reference_counts(pages, i18n, alias_config)
         virtual_info: dict[str, _ResolvedReference] = {}
         for page in prepared_posts:
             for reference in page.references:
@@ -2992,20 +3125,28 @@ class SiteGenerator:
                     pages,
                     i18n,
                     warnings=warnings,
+                    alias_config=alias_config,
                 )
                 if resolved.concrete_id not in pages:
                     virtual_info.setdefault(
                         resolved.concrete_id, resolved
                     )
         virtual_ids = sorted(virtual_info)
-        virtual_titles = {
-            target_id: (
-                resolved.logical_id
-                if i18n is not None
-                else target_id
-            )
-            for target_id, resolved in virtual_info.items()
-        }
+        virtual_titles: dict[str, str] = {}
+        for target_id, resolved in virtual_info.items():
+            if i18n is not None and alias_config is not None:
+                virtual_titles[target_id] = alias_config.title_for(
+                    resolved.logical_id,
+                    resolved.language,
+                    i18n.default_language,
+                    i18n.language_codes,
+                )
+            else:
+                virtual_titles[target_id] = (
+                    resolved.logical_id
+                    if i18n is not None
+                    else target_id
+                )
         (
             compressed_inlinks,
             compressed_inlink_scores,
@@ -3183,7 +3324,11 @@ class SiteGenerator:
         resolved_content: dict[str, str] = {}
         for page in prepared_posts:
             expanded = _expand_embeds_for_page(
-                page, pages, token_store, i18n
+                page,
+                pages,
+                token_store,
+                i18n,
+                alias_config,
             )
             resolved_content[page.page_id] = token_store.resolve_all(
                 expanded,
@@ -3193,6 +3338,7 @@ class SiteGenerator:
                     pages,
                     i18n,
                     virtual_titles,
+                    alias_config,
                 ),
                 lambda stored, host=page: _resolve_url_for_host(
                     stored, host, pages
@@ -3221,6 +3367,7 @@ class SiteGenerator:
                         source_scores=compressed_inlink_scores.get(
                             page.page_id
                         ),
+                        alias_config=alias_config,
                     )
                 else:
                     inlinks_html = _build_inlinks_html(
@@ -3230,6 +3377,7 @@ class SiteGenerator:
                         out_counts,
                         i18n,
                         page.language,
+                        alias_config=alias_config,
                     )
                 page_html = _render_final_page(
                     page.title,
@@ -3286,6 +3434,7 @@ class SiteGenerator:
                     source_scores=compressed_inlink_scores.get(
                         target_id
                     ),
+                    alias_config=alias_config,
                 )
             else:
                 inlinks_html = _build_inlinks_html(
@@ -3295,6 +3444,7 @@ class SiteGenerator:
                     out_counts,
                     i18n,
                     virtual_language,
+                    alias_config=alias_config,
                 )
             page_html = _render_final_page(
                 virtual_titles[target_id],

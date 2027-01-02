@@ -27,17 +27,11 @@ ieum(이음) is:
   `instrument` are associated with each other in both directions, even without
   an explicit `[[instrument]]` inside the `otamaton` page.
 
-- Internationalized aliases for real and virtual pages.
-  A localized target such as `[[인공지능]]` in Korean and `[[AI]]` in English
-  should resolve to the same canonical logical ID, producing language-specific
-  virtual pages such as `/ko/ai/` and `/en/ai/`.
-  A `config/aliases.yaml` file can map canonical IDs to localized titles and
-  aliases, while real page titles register themselves automatically.
-
-  Optionally, a separate GitHub Actions workflow can scan unresolved wiki
-  targets, ask an LLM to suggest localized alias mappings, validate them, and
-  open a pull request updating `config/aliases.yaml`. The normal build and
-  Pages deployment should remain deterministic and use only committed aliases.
+- LLM-assisted alias suggestions. A separate GitHub Actions workflow can scan
+  unresolved wiki targets, ask an LLM to suggest localized alias mappings,
+  validate them, and open a pull request updating `config/aliases.yaml`. The
+  normal build and Pages deployment remain deterministic and use only
+  committed aliases.
 
 ## Links
 
@@ -47,6 +41,27 @@ shortest-unique-suffix resolution. For example, `[[ai]]` can resolve to
 Ambiguous shorthands emit a warning and fall back to a virtual page.
 When a real page later appears at a matching path, subsequent builds resolve
 there and stop generating the virtual page.
+
+## Virtual page aliases
+
+With i18n enabled, `config/aliases.yaml` maps canonical logical IDs to
+localized display titles and aliases:
+
+```yaml
+ai:
+  ko: [인공지능, AI]
+  en: [AI, artificial intelligence]
+```
+
+The first item for each language is the virtual page title; every item is
+recognized as an alias. The canonical ID `ai` is also an implicit alias.
+For example, `[[인공지능]]` in Korean and `[[AI]]` in English both resolve to
+logical ID `ai`, producing language variants at `/ko/ai/` and `/en/ai/`.
+
+Real pages always win over aliases. If a real page with logical ID `ai`
+appears later, the aliases link to it and the virtual page disappears. An
+ambiguous alias emits a warning and falls back to a language-local virtual
+page using the raw target.
 
 ## YouTube embeds
 

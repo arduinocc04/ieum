@@ -102,6 +102,26 @@ lang: ko
 - Explicit language targets such as `[[solution/en]]` resolve within that language using exact paths or unique suffixes.
 - Ambiguous suffixed references emit a warning and fall back to a virtual page for the requested shorthand.
 
+## Virtual page aliases
+
+Place localized virtual-page aliases at `config/aliases.yaml`.
+
+```yaml
+ai:
+  ko: [인공지능, AI]
+  en: [AI, artificial intelligence]
+```
+
+- Each top-level key is a canonical logical ID.
+- Each language maps to a non-empty string or list of strings.
+- The first string is the virtual page title; every string is an alias.
+- The canonical logical ID itself is an implicit alias.
+- Real pages take precedence over aliases. After resolving an alias to a canonical ID, resolve that ID against real pages before creating a virtual page.
+- Alias lookup checks the current language, then the default language, then a globally unique alias across configured languages.
+- Ambiguous aliases emit a warning and fall back to the raw language-local virtual page.
+- Explicit language targets such as `[[AI/ko]]` resolve the alias to its canonical ID and then use the explicit language variant.
+- Aliases require i18n; against a canonical virtual page, output is `/<language>/<canonical-id>/`.
+
 ## Site structure
 
 Place the structure configuration at `config/structure.yaml`, relative to the project root.
