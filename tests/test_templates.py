@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -198,6 +199,37 @@ class TemplateGenerationTests(unittest.TestCase):
                 '<nav data-section="blog">Inherited</nav>', page
             )
             self.assertIn("<main><p>Body text.</p>", page)
+
+    def test_template_receives_page_dates(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project = Path(temp_dir)
+            source = project / "content"
+            output = project / "dist"
+            write_template(
+                project,
+                "default.html",
+                '<html data-published="{{ published_at }}" '
+                'data-updated="{{ updated_at }}" '
+                'data-published-date="{{ published_date }}" '
+                'data-updated-date="{{ updated_date }}">'
+                "{{ content }}</html>",
+            )
+            post = write_markdown(
+                source,
+                "blog/post.md",
+                "Dated",
+                "Body text.",
+            )
+            timestamp = 1_700_000_000
+            os.utime(post, (timestamp, timestamp))
+
+            SiteGenerator.generate(source, output)
+
+            page = read_page(output, "blog/post")
+            self.assertIn('data-published="1700000000.0"', page)
+            self.assertIn('data-updated="1700000000.0"', page)
+            self.assertIn('data-published-date="2023-11-14"', page)
+            self.assertIn('data-updated-date="2023-11-14"', page)
 
     def test_section_template_is_not_selected_from_metadata(self):
         with tempfile.TemporaryDirectory() as temp_dir:

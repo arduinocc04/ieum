@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal, Optional, Sequence, Union
 from urllib.parse import quote
@@ -1969,9 +1970,21 @@ def _render_final_page(
     section_home_url: Optional[str] = None,
     extra_context: Optional[dict[str, Any]] = None,
     title_html: Optional[str] = None,
+    published_at: Optional[float] = None,
+    updated_at: Optional[float] = None,
 ) -> str:
     section = _section_from_logical_id(logical_id)
     rendered_title_html = title_html if title_html else html.escape(title)
+    published_date = (
+        datetime.fromtimestamp(published_at, timezone.utc).strftime("%Y-%m-%d")
+        if published_at is not None
+        else ""
+    )
+    updated_date = (
+        datetime.fromtimestamp(updated_at, timezone.utc).strftime("%Y-%m-%d")
+        if updated_at is not None
+        else ""
+    )
     if template_manager is not None:
         context = {
             "title": title,
@@ -1986,6 +1999,10 @@ def _render_final_page(
             "section_home_url": section_home_url,
             "metadata": metadata,
             "writing_mode": metadata.writing_mode,
+            "published_at": published_at,
+            "updated_at": updated_at,
+            "published_date": published_date,
+            "updated_date": updated_date,
             "content": Markup(content_html),
             "inlinks": Markup(inlinks_html),
         }
@@ -3486,6 +3503,8 @@ class SiteGenerator:
                         section_home_context=section_home_context,
                     ),
                     title_html=page.title_html,
+                    published_at=page.published_at,
+                    updated_at=page.updated_at,
                 )
             output_path = (
                 output_root / page.output_dir / "index.html"
