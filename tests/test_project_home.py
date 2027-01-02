@@ -190,6 +190,47 @@ class ProjectHomeTests(unittest.TestCase):
             self.assertIn("python", en_home)
             self.assertNotIn("파이썬", en_home)
 
+    def test_html_project_pages_are_copied_verbatim(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project = Path(temp_dir)
+            source = project / "content"
+            output = project / "dist"
+            write_i18n_config(project)
+            write_structure(project)
+
+            project_dir = source / "projects" / "type-lab"
+            project_dir.mkdir(parents=True)
+            (project_dir / "config.yaml").write_text(
+                "status: active\n"
+                "tags:\n"
+                "  ko: [typography]\n"
+                "description:\n"
+                "  ko: 타이포그래피 실험실\n",
+                encoding="utf-8",
+            )
+            html = (
+                "<!doctype html>\n"
+                '<html lang="ko">\n'
+                "<head><title>Type Lab</title></head>\n"
+                "<body><h1>Type Lab</h1></body>\n"
+                "</html>\n"
+            )
+            (project_dir / "ko.html").write_text(html, encoding="utf-8")
+
+            SiteGenerator.generate(source, output)
+
+            page = (
+                output / "ko" / "projects" / "type-lab" / "index.html"
+            ).read_text(encoding="utf-8")
+            self.assertEqual(page, html)
+
+            home = (
+                output / "ko" / "projects" / "index.html"
+            ).read_text(encoding="utf-8")
+            self.assertIn("Type Lab", home)
+            self.assertIn("타이포그래피 실험실", home)
+            self.assertIn("typography", home)
+
     def test_project_template_gets_grouped_context(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             project = Path(temp_dir)

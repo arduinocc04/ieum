@@ -290,6 +290,18 @@ def _fallback_page_title(
     return discovered.source_path.stem
 
 
+def _extract_html_title(source: str, fallback: str) -> str:
+    match = re.search(
+        r"<title(?:\s[^>]*)?>(.*?)</title>",
+        source,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if match is None:
+        return fallback
+    title = html.unescape(re.sub(r"\s+", " ", match.group(1))).strip()
+    return title or fallback
+
+
 def _read_unparsed_page_source(source_path: Path) -> str:
     try:
         return source_path.read_text(encoding="utf-8")
@@ -769,13 +781,16 @@ def _discover_legacy_posts(
 
         for name in sorted(filenames):
             path = directory / name
-            if path.suffix.lower() == ".md":
+            suffix = path.suffix.lower()
+            if suffix in {".md", ".html"}:
                 posts.append(
                     _DiscoveredPost(
                         source_dir=source_dir,
                         output_dir=source_dir / path.stem,
                         source_path=path,
-                        source_format="markdown",
+                        source_format=(
+                            "html" if suffix == ".html" else "markdown"
+                        ),
                     )
                 )
 
@@ -815,7 +830,7 @@ def _discover_i18n_posts(
         logical_id: str,
         language: Optional[str],
         source_path: Path,
-        source_format: Literal["markdown", "latex"],
+        source_format: Literal["markdown", "latex", "html"],
     ) -> None:
         output_dir = (
             Path(language) / Path(logical_id)
@@ -933,6 +948,32 @@ def _discover_i18n_posts(
                     language=None,
                     source_path=path,
                     source_format="markdown",
+                )
+
+        html_files = sorted(
+            (
+                path
+                for path in files
+                if path.suffix.lower() == ".html"
+            ),
+            key=lambda path: path.name,
+        )
+        for path in html_files:
+            if path.stem in languages:
+                add_post(
+                    source_dir=rel_dir,
+                    logical_id=rel_text(rel_dir),
+                    language=path.stem,
+                    source_path=path,
+                    source_format="html",
+                )
+            else:
+                add_post(
+                    source_dir=rel_dir,
+                    logical_id=rel_text(rel_dir / path.stem),
+                    language=None,
+                    source_path=path,
+                    source_format="html",
                 )
 
         tex_files = sorted(
@@ -2987,7 +3028,11 @@ class SiteGenerator:
             )
 
             raw_html: Optional[str] = None
-            if discovered.is_homepage or section_type == "page":
+            if (
+                discovered.is_homepage
+                or section_type == "page"
+                or discovered.source_format == "html"
+            ):
                 source = _read_unparsed_page_source(discovered.source_path)
                 title = _fallback_page_title(
                     discovered,
@@ -2997,6 +3042,7 @@ class SiteGenerator:
                 metadata = PostMetadata(lang="")
                 if discovered.source_format == "html":
                     raw_html = source
+                    title = _extract_html_title(source, title)
                     markdown_body = ""
                 elif discovered.source_format == "latex":
                     parsed_title = _extract_latex_title(

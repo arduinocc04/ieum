@@ -120,6 +120,29 @@ class MarkdownGenerationTests(unittest.TestCase):
                 {"post.md", "pic.png"},
             )
 
+    def test_generates_raw_html_pages_verbatim(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source"
+            output = root / "output"
+            source.mkdir()
+            html = (
+                "<!doctype html>\n"
+                "<html><head><title>Raw &amp; Portable</title></head>\n"
+                "<body><h1>Raw &amp; Portable</h1></body></html>\n"
+            )
+            (source / "lab.html").write_text(html, encoding="utf-8")
+
+            result = SiteGenerator.generate(source, output)
+
+            page = (output / "lab" / "index.html").read_text(
+                encoding="utf-8"
+            )
+            self.assertEqual(page, html)
+            self.assertEqual(len(result.posts), 1)
+            self.assertEqual(result.posts[0].source_format, "html")
+            self.assertEqual(result.posts[0].title, "Raw & Portable")
+
     def test_supports_root_and_nested_post_directories(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
