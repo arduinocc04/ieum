@@ -48,6 +48,7 @@ from ieum.generator.i18n import (
     load_i18n_config,
 )
 from ieum.generator.inlinks import compress_inlink_graph, reachable_nodes
+from ieum.generator.punctuation import normalize_vertical_korean_punctuation
 from ieum.generator.projects import ProjectConfigLoader
 from ieum.generator.structure import (
     StructureConfig,
@@ -3242,6 +3243,11 @@ class SiteGenerator:
                 tokens, references = parse_markdown_with_references(
                     markdown, page.markdown_body
                 )
+                if (
+                    page.metadata.writing_mode == "vertical-rl"
+                    and page.language == "ko"
+                ):
+                    normalize_vertical_korean_punctuation(tokens)
                 extracted_title = _extract_markdown_title(
                     tokens,
                     page.source_path,
