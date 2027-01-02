@@ -7,11 +7,13 @@ from ieum.generator import SiteGenerator
 
 SOURCE = (
     '# "제목" 읽고..\n\n'
-    '그는 "좋다."라고 말했다. 정말? (p.362)과 `"코드."`를 남겼다..\n\n'
+    '그는 "좋다."라고 말했다. 정말? (p.362)과 `"코드."`를 남겼다.. '
+    "첫째, 둘째. '작은' 인용.\n\n"
     '> "인용"입니다.\n\n'
     "| 항목 | 값 |\n"
     "| --- | --- |\n"
-    '| "표" | 1.5 |\n'
+    '| "표" | 1.5 |\n\n'
+    "대시 — 물결 ~, 각괄호 《책》, 대괄호 [메모], 말줄임 …… 끝.\n"
 )
 
 
@@ -60,21 +62,26 @@ class VerticalKoreanPunctuationTests(unittest.TestCase):
                 output / "ko" / "blog" / "vertical" / "index.html"
             ).read_text(encoding="utf-8")
             self.assertIn(
-                "<h1>〝제목〞 읽고……</h1>",
+                "<h1>『제목』 읽고⋮</h1>",
                 vertical_html,
             )
             self.assertIn(
-                "그는 〝좋다．〞라고 말했다． 정말？ "
-                "（p.362）과 <code>&quot;코드.&quot;</code>를 "
-                "남겼다……",
+                "그는 『좋다。』라고 말했다。 정말？ "
+                "︵p.362︶과 <code>&quot;코드.&quot;</code>를 "
+                "남겼다⋮ 첫째、 둘째。 「작은」 인용。",
                 vertical_html,
             )
             self.assertIn(
-                "<blockquote>\n<p>〝인용〞입니다．</p>\n</blockquote>",
+                "<blockquote>\n<p>『인용』입니다。</p>\n</blockquote>",
                 vertical_html,
             )
-            self.assertIn("<td>〝표〞</td>", vertical_html)
+            self.assertIn("<td>『표』</td>", vertical_html)
             self.assertIn("<td>1.5</td>", vertical_html)
+            self.assertIn(
+                "대시 ｜ 물결 ⌇、 각괄호 ︽책︾、 "
+                "대괄호 ︹메모︺、 말줄임 ⋮⋮ 끝。",
+                vertical_html,
+            )
 
             horizontal_html = (
                 output / "ko" / "blog" / "horizontal" / "index.html"
