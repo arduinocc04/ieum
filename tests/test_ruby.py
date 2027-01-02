@@ -99,7 +99,10 @@ class RubyMarkdownTests(unittest.TestCase):
                 output / "blog" / "source" / "index.html"
             ).read_text(encoding="utf-8")
             self.assertIn("<title>漢字</title>", source_html)
-            self.assertIn("<h1>漢字</h1>", source_html)
+            self.assertIn(
+                "<h1><ruby>漢字<rt>かんじ</rt></ruby></h1>",
+                source_html,
+            )
             self.assertIn(
                 '<h2 id="見出し"><ruby>見出し<rt>みだし</rt></ruby></h2>',
                 source_html,
@@ -119,6 +122,39 @@ class RubyMarkdownTests(unittest.TestCase):
                 target_html,
             )
             self.assertNotIn("かんじ", target_html)
+
+    def test_template_can_render_ruby_title_html_inside_h1(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source"
+            output = root / "output"
+            templates = root / "config" / "templates"
+            templates.mkdir(parents=True)
+            (templates / "default.html").write_text(
+                "<!doctype html><html><head>"
+                "<title>{{ title }}</title></head><body>"
+                "<h1>{{ title_html }}</h1>"
+                "{{ content }}"
+                "</body></html>\n",
+                encoding="utf-8",
+            )
+            source.mkdir()
+            (source / "post.md").write_text(
+                "# {曺|チョウ}ダニエル\n\n本文。\n",
+                encoding="utf-8",
+            )
+
+            result = SiteGenerator.generate(source, output)
+
+            page = (output / "post" / "index.html").read_text(
+                encoding="utf-8"
+            )
+            self.assertEqual(result.posts[0].title, "曺ダニエル")
+            self.assertIn("<title>曺ダニエル</title>", page)
+            self.assertIn(
+                "<h1><ruby>曺<rt>チョウ</rt></ruby>ダニエル</h1>",
+                page,
+            )
 
 
 if __name__ == "__main__":

@@ -110,6 +110,7 @@ class _Page:
     source_format: Literal["markdown", "latex", "html", "generated"]
     metadata: PostMetadata
     title: str = ""
+    title_html: str = ""
     language: str = ""
     logical_id: str = ""
     is_homepage: bool = False
@@ -329,12 +330,48 @@ def _markdown_inline_plain_text(token: Any) -> str:
     return " ".join(text.split())
 
 
+def _markdown_inline_title_html(token: Any) -> str:
+    parts: list[str] = []
+    for child in token.children or []:
+        child_type = child.type
+        if child_type in {
+            "text",
+            "code_inline",
+            "math_inline",
+            "math_block",
+        }:
+            parts.append(html.escape(child.content))
+        elif child_type in {"softbreak", "hardbreak"}:
+            parts.append(" ")
+        elif child_type == "html_inline":
+            parts.append(child.content)
+        elif child_type == "image":
+            parts.append(html.escape(child.content or ""))
+        elif child_type == "youtube_embed":
+            parts.append(html.escape(child.content or ""))
+        elif child_type == "ruby":
+            base = html.escape(str(child.meta.get("base", "")))
+            reading = html.escape(
+                str(child.meta.get("reading", ""))
+            )
+            parts.append(f"<ruby>{base}<rt>{reading}</rt></ruby>")
+        elif child_type in {"wiki_link", "wiki_embed"}:
+            reference = child.meta.get("reference")
+            if reference is None:
+                label = child.content or ""
+            else:
+                label = reference.label or reference.target
+            parts.append(html.escape(label))
+    title_html = "".join(parts)
+    return re.sub(r"\s*\{#[^}]+\}\s*$", "", title_html)
+
+
 def _extract_markdown_title(
     tokens: list[Any],
     source_path: Path,
     *,
     required: bool = True,
-) -> Optional[str]:
+) -> Optional[tuple[str, str]]:
     for index, token in enumerate(tokens):
         if token.type != "heading_open" or token.tag != "h1":
             continue
@@ -347,6 +384,7 @@ def _extract_markdown_title(
                 f"{source_path}: invalid Markdown title heading"
             )
         title = _markdown_inline_plain_text(tokens[inline_index])
+        title_html = _markdown_inline_title_html(tokens[inline_index])
         if not title:
             raise MetadataError(
                 f"{source_path}: Markdown title heading must not be empty"
@@ -359,7 +397,7 @@ def _extract_markdown_title(
             close_index += 1
         if close_index < len(tokens):
             del tokens[index : close_index + 1]
-        return title
+        return title, title_html
 
     if required:
         raise MetadataError(
@@ -982,8 +1020,12 @@ def _render_page(
     metadata: PostMetadata,
     body_html: str,
     inlinks_html: str = "",
+    title_html: Optional[str] = None,
 ) -> str:
     escaped_title = html.escape(title)
+    rendered_title_html = (
+        title_html if title_html else escaped_title
+    )
     escaped_lang = html.escape(metadata.lang, quote=True)
 
     description_meta = ""
@@ -1016,7 +1058,7 @@ def _render_page(
         "<body>\n"
         "<article>\n"
         "<header>\n"
-        f"<h1>{escaped_title}</h1>\n"
+        f"<h1>{rendered_title_html}</h1>\n"
         "</header>\n"
         f"{body_block}"
         "</article>\n"
@@ -1899,11 +1941,14 @@ def _render_final_page(
     source_label: str,
     section_home_url: Optional[str] = None,
     extra_context: Optional[dict[str, Any]] = None,
+    title_html: Optional[str] = None,
 ) -> str:
     section = _section_from_logical_id(logical_id)
+    rendered_title_html = title_html if title_html else html.escape(title)
     if template_manager is not None:
         context = {
             "title": title,
+            "title_html": Markup(rendered_title_html),
             "description": metadata.description,
             "lang": metadata.lang,
             "language": language,
@@ -1929,7 +1974,13 @@ def _render_final_page(
         if rendered is not None:
             return rendered
 
-    return _render_page(title, metadata, content_html, inlinks_html)
+    return _render_page(
+        title,
+        metadata,
+        content_html,
+        inlinks_html,
+        title_html=rendered_title_html,
+    )
 
 
 def _extract_html_body(lwarp_html: str, source_path: Path) -> str:
@@ -3088,7 +3139,7 @@ class SiteGenerator:
                     required=not page.title,
                 )
                 if extracted_title is not None:
-                    page.title = extracted_title
+                    page.title, page.title_html = extracted_title
                     references = collect_markdown_references(tokens)
                 page.tokens = tokens
                 page.references = references
@@ -3406,6 +3457,7 @@ class SiteGenerator:
                         structure=structure,
                         section_home_context=section_home_context,
                     ),
+                    title_html=page.title_html,
                 )
             output_path = (
                 output_root / page.output_dir / "index.html"

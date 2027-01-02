@@ -18,7 +18,7 @@ Do not put titles in metadata.
 - Markdown titles come from the first level-1 heading (`# ...`).
 - The title heading is removed from the rendered body; the template renders the single title header.
 - Level-1 headings inside fenced code blocks are ignored.
-- Inline formatting is converted to plain text for the title.
+- Inline formatting is converted to plain text for `title`; templates also receive `title_html` for the visible title heading, preserving ruby and raw inline HTML.
 - LaTeX titles come from `\title{...}` in the preamble.
 - `\maketitle` is removed from the temporary build copy; the template renders the title header.
 - Non-page pages require a title. `page` pages and homepages use their path-based fallback title only when no title heading or `\title{...}` is present.
@@ -91,7 +91,7 @@ lang: ko
 - Multiple `.tex` files without `main.tex` are treated as fragments unless their filename stems are configured language codes.
 - Markdown files and `main.tex` may coexist in a directory.
 - Bare YouTube URLs in Markdown render as responsive embeds; URLs inside code, math, and explicit Markdown links remain normal content.
-- Markdown ruby/furigana uses `{base|reading}` and renders as `<ruby>base<rt>reading</rt></ruby>`. Inside pipe tables, write `{base\|reading}`. Base text is used for titles, heading text and anchors, and inlink sentence contexts. Code spans, math, escaped braces, and invalid forms remain literal.
+- Markdown ruby/furigana uses `{base|reading}` and renders as `<ruby>base<rt>reading</rt></ruby>`. Inside pipe tables, write `{base\|reading}`. Base text is used for plain `title`, heading text and anchors, and inlink sentence contexts; `title_html` preserves ruby inside the visible title heading. Code spans, math, escaped braces, and invalid forms remain literal.
 - Images are copied preserving their source-relative paths. Images beside a filename-based page are also copied beside its `index.html`.
 - Do not create posts whose generated `index.html` paths collide.
 
@@ -210,7 +210,7 @@ An `article` or `project` section with at least one real page automatically gets
 - Displayed inlinks are a reachability-preserving subset of raw inlinks: redundant edges may be removed through intermediate pages, but every raw inlink source remains reachable from the target page. A parent inlink that represents compressed child inlinks sums their scores for display sorting. Each displayed inlink includes the unique source sentence(s) where the target was mentioned.
 - Inlinks include same-language and cross-language references. Cross-language sources display a language badge.
 - Every non-homepage post receives `section_home_url` in template context for implicit navigation back to its section homepage.
-- Templates receive `is_section_home`, `section_type`, `recent_posts`, `cover_posts`, `project_groups`, and `all_project_tags`. Homepage entry contexts include `language`, `requested_language`, `is_language_fallback`, `available_languages`, and `fallback_label`.
+- Templates receive `is_section_home`, `section_type`, `recent_posts`, `cover_posts`, `project_groups`, `all_project_tags`, plain `title`, and rendered `title_html`. Homepage entry contexts include `language`, `requested_language`, `is_language_fallback`, `available_languages`, and `fallback_label`.
 - i18n UI strings may define `language_fallback` with `{requested}` and `{language}` placeholders, and `inlink_language` with a `{language}` placeholder.
 - Supporting files beside a language-directory homepage are copied beside the generated section homepage.
 - The `home/` directory is reserved and is not treated as a normal child page.

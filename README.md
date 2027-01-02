@@ -94,8 +94,13 @@ It renders as:
 
 Use `{漢字\|かんじ}` inside Markdown pipe tables so the separator is not
 treated as a table column. Raw HTML `<ruby>` tags continue to work as well.
-The base text is used for page titles, heading text and anchors, and inlink
-sentence contexts.
+The base text is used for the plain `title`, heading text and anchors, and
+inlink sentence contexts. The rendered title markup is available as
+`title_html` in templates, allowing ruby to appear inside the visible `<h1>`:
+
+```html
+<h1>{{ title_html }}</h1>
+```
 
 ## Section homepages
 
@@ -138,9 +143,10 @@ other configured languages.
   `<!-- ieum:recent-posts -->`, `<!-- ieum:cover-posts -->`, or
   `<!-- ieum:project-groups -->`; otherwise they are appended automatically.
 - Templates receive `section_type`, `is_section_home`, `recent_posts`,
-  `cover_posts`, `project_groups`, and `all_project_tags`. Homepage entry
-  contexts include `language`, `requested_language`,
-  `is_language_fallback`, `available_languages`, and `fallback_label`.
+  `cover_posts`, `project_groups`, and `all_project_tags`, plus plain
+  `title` and rendered `title_html`. Homepage entry contexts include
+  `language`, `requested_language`, `is_language_fallback`,
+  `available_languages`, and `fallback_label`.
 - Generated pages expose `section_home_url` in template context.
 
 Supported i18n UI strings for these labels include `language_fallback` with
