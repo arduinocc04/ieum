@@ -15,10 +15,10 @@ def _vertical_token_class(text: str) -> Optional[str]:
     if text.isascii() and text.isalpha():
         if len(text) == 1:
             return "upright" if text.isupper() else None
-        if len(text) <= 3 and text.isupper():
-            return "upright"
         if len(text) == 2:
             return "tcy"
+        if len(text) == 3 and text.isupper():
+            return "upright"
         return None
     if len(text) == 2 and text.isascii() and text.isalnum():
         return "tcy"

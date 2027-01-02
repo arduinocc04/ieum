@@ -76,17 +76,17 @@ class VerticalLayoutTests(unittest.TestCase):
             ).read_text(encoding="utf-8")
             expected_fragments = [
                 '<h1><span class="tcy">24</span>년 '
-                '<span class="upright">AI</span></h1>',
+                '<span class="tcy">AI</span></h1>',
                 '<span class="tcy">24</span>년',
                 '<span class="tcy">12</span>월',
                 '<span class="tcy">3</span>월',
                 '<span class="tcy">10</span>개',
                 "2026년",
                 "1234",
-                '<span class="upright">AI</span>',
-                '<span class="upright">TV</span>',
-                '<span class="upright">UN</span>',
-                '<span class="upright">IT</span>',
+                '<span class="tcy">AI</span>',
+                '<span class="tcy">TV</span>',
+                '<span class="tcy">UN</span>',
+                '<span class="tcy">IT</span>',
                 '<span class="upright">KBS</span>',
                 '<span class="upright">USA</span>',
                 "ICPC",
@@ -110,6 +110,7 @@ class VerticalLayoutTests(unittest.TestCase):
                     self.assertIn(fragment, vertical_ko)
             self.assertNotIn('<span class="tcy">2026</span>', vertical_ko)
             self.assertNotIn('<span class="upright">ICPC</span>', vertical_ko)
+            self.assertNotIn('<span class="upright">AI</span>', vertical_ko)
             self.assertNotIn('<span class="tcy">p.362</span>', vertical_ko)
 
             vertical_jp = (
@@ -117,7 +118,7 @@ class VerticalLayoutTests(unittest.TestCase):
             ).read_text(encoding="utf-8")
             self.assertIn(
                 '<h1><span class="tcy">24</span>年 '
-                '<span class="upright">AI</span></h1>',
+                '<span class="tcy">AI</span></h1>',
                 vertical_jp,
             )
             self.assertIn('<span class="upright">KBS</span>', vertical_jp)
