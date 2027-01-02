@@ -43,6 +43,8 @@ class Reference:
     cutoff: CutoffMode = "low"
     label: str = ""
     context: str = field(default="", compare=False)
+    context_start: int = field(default=-1, compare=False)
+    context_end: int = field(default=-1, compare=False)
 
 
 @dataclass(frozen=True)
@@ -272,6 +274,44 @@ def _sentence_ranges(text: str) -> list[tuple[int, int]]:
     return ranges or [(0, len(text))]
 
 
+def _normalize_sentence_with_span(
+    raw_sentence: str,
+    mention_start: int,
+    mention_end: int,
+) -> tuple[str, int, int]:
+    normalized: list[str] = []
+    start_map: dict[int, int] = {}
+    end_map: dict[int, int] = {}
+    pending_space = False
+
+    for index, character in enumerate(raw_sentence):
+        if character.isspace():
+            if normalized:
+                pending_space = True
+            continue
+        if pending_space:
+            normalized.append(" ")
+            pending_space = False
+        position = len(normalized)
+        normalized.append(character)
+        start_map[index] = position
+        end_map[index] = position + 1
+
+    sentence = "".join(normalized)
+    mentioned_positions = [
+        index
+        for index in range(mention_start, mention_end)
+        if index in start_map
+    ]
+    if not mentioned_positions:
+        return sentence, -1, -1
+    return (
+        sentence,
+        start_map[mentioned_positions[0]],
+        end_map[mentioned_positions[-1]],
+    )
+
+
 def _attach_reference_contexts(tokens: list[Any]) -> None:
     for token in tokens:
         children = token.children
@@ -322,10 +362,18 @@ def _attach_reference_contexts(tokens: list[Any]) -> None:
         ranges = _sentence_ranges(plain_text)
         for start, end, child in mentions:
             sentence = ""
+            sentence_start = -1
+            sentence_end = -1
             for range_start, range_end in ranges:
                 if range_start <= start < range_end:
-                    sentence = " ".join(
-                        plain_text[range_start:range_end].split()
+                    (
+                        sentence,
+                        sentence_start,
+                        sentence_end,
+                    ) = _normalize_sentence_with_span(
+                        plain_text[range_start:range_end],
+                        start - range_start,
+                        end - range_start,
                     )
                     break
             if not sentence:
@@ -334,6 +382,8 @@ def _attach_reference_contexts(tokens: list[Any]) -> None:
             child.meta["reference"] = replace(
                 reference,
                 context=sentence,
+                context_start=sentence_start,
+                context_end=sentence_end,
             )
 
 

@@ -48,10 +48,12 @@ class InlinkSentenceContextTests(unittest.TestCase):
             self.assertEqual(
                 contexts(target_html),
                 [
-                    "First sentence mentions blog/target here.",
-                    "Second sentence has Target again.",
-                    "Third paragraph repeats blog/target and Target.",
-                    "A formatted mention blog/target & more.",
+                    "First sentence mentions <strong>blog/target</strong> here.",
+                    "Second sentence has <strong>Target</strong> again.",
+                    "Third paragraph repeats <strong>blog/target</strong> "
+                    "and <strong>Target</strong>.",
+                    "A formatted mention <strong>blog/target</strong> "
+                    "& more.",
                 ],
             )
             self.assertIn("&amp; more.", target_html)
@@ -78,7 +80,7 @@ class InlinkSentenceContextTests(unittest.TestCase):
             ).read_text(encoding="utf-8")
             self.assertEqual(
                 contexts(target_html),
-                ["blog/target를 언급합니다!"],
+                ["<strong>blog/target</strong>를 언급합니다!"],
             )
 
 

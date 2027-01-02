@@ -167,6 +167,11 @@ class I18nLayoutTests(unittest.TestCase):
                 "ko/advcal-1-4/solution/index.html",
                 source_html,
             )
+            solution_html = read_page(
+                output,
+                "en/blog/math/advcal-1-4/solution",
+            )
+            self.assertEqual(inlink_titles(solution_html), ["Intuition"])
             self.assertTrue(
                 (output / "ko" / "thing" / "index.html").is_file()
             )
@@ -444,7 +449,7 @@ class I18nReferenceTests(unittest.TestCase):
             self.assertIn("<h1>blog/missing</h1>", en_missing)
             self.assertIn('<html lang="en">', en_missing)
 
-    def test_inlinks_are_language_local_and_cross_language_not_counted(self):
+    def test_inlinks_include_cross_language_references(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             source, output = self._make_project(Path(temp_dir))
 
@@ -469,8 +474,14 @@ class I18nReferenceTests(unittest.TestCase):
             en_target = read_page(output, "en/blog/target")
             self.assertIn("<h2>참조하는 페이지</h2>", ko_target)
             self.assertIn("<h2>Inlinks</h2>", en_target)
-            self.assertEqual(inlink_titles(ko_target), ["한국어 출처"])
-            self.assertEqual(inlink_titles(en_target), ["English Source"])
+            self.assertEqual(
+                inlink_titles(ko_target),
+                ["English Source", "한국어 출처"],
+            )
+            self.assertEqual(
+                inlink_titles(en_target),
+                ["English Source", "한국어 출처"],
+            )
 
             ko_source = read_page(output, "ko/blog/ko-source")
             self.assertIn(

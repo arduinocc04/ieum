@@ -1219,94 +1219,71 @@ def _build_compressed_inlinks(
     prepared_posts: list[_Page],
     virtual_info: dict[str, _ResolvedReference],
     out_counts: dict[str, dict[str, int]],
-    i18n: Optional[I18nConfig],
 ) -> tuple[dict[str, set[str]], dict[str, dict[str, int]]]:
-    node_groups: dict[str, Optional[str]] = {}
-    group_nodes: dict[Optional[str], set[str]] = {}
+    nodes = {page.page_id for page in prepared_posts}
+    nodes.update(virtual_info)
 
-    for page in prepared_posts:
-        group = page.language if i18n is not None else None
-        node_groups[page.page_id] = group
-        group_nodes.setdefault(group, set()).add(page.page_id)
-
-    for target_id, resolved in virtual_info.items():
-        group = resolved.language if i18n is not None else None
-        node_groups[target_id] = group
-        group_nodes.setdefault(group, set()).add(target_id)
-
-    group_edges: dict[Optional[str], list[tuple[str, str]]] = {}
-    group_raw_adjacency: dict[
-        Optional[str], dict[str, set[str]]
-    ] = {}
+    edges: list[tuple[str, str]] = []
+    raw_adjacency: dict[str, set[str]] = {}
     for source_id, target_counts in out_counts.items():
-        if source_id not in node_groups:
+        if source_id not in nodes:
             continue
-        group = node_groups[source_id]
         for target_id in target_counts:
-            if node_groups.get(target_id) != group:
+            if target_id not in nodes:
                 continue
             pair = (target_id, source_id)
-            group_edges.setdefault(group, []).append(pair)
-            group_raw_adjacency.setdefault(group, {}).setdefault(
-                target_id, set()
-            ).add(source_id)
+            edges.append(pair)
+            raw_adjacency.setdefault(target_id, set()).add(source_id)
 
-    result: dict[str, set[str]] = {}
+    compressed = compress_inlink_graph(nodes, edges)
     result_scores: dict[str, dict[str, int]] = {}
-    for group, nodes in group_nodes.items():
-        compressed = compress_inlink_graph(
-            nodes,
-            group_edges.get(group, ()),
-        )
-        result.update(compressed)
-        raw_adjacency = group_raw_adjacency.get(group, {})
-        for target_id, displayed in compressed.items():
-            raw_sources = raw_adjacency.get(target_id, set())
-            if not raw_sources:
-                continue
-            reachability = {
-                parent_id: reachable_nodes(compressed, parent_id)
+    for target_id, displayed in compressed.items():
+        raw_sources = raw_adjacency.get(target_id, set())
+        if not raw_sources:
+            continue
+        reachability = {
+            parent_id: reachable_nodes(compressed, parent_id)
+            for parent_id in displayed
+        }
+        scores = {
+            parent_id: _relation_score(
+                out_counts,
+                target_id,
+                parent_id,
+            )
+            for parent_id in displayed
+        }
+        base_scores = dict(scores)
+        for hidden_source in sorted(raw_sources - displayed):
+            candidates = [
+                parent_id
                 for parent_id in displayed
-            }
-            scores = {
-                parent_id: _relation_score(
-                    out_counts,
-                    target_id,
-                    parent_id,
+                if hidden_source in reachability[parent_id]
+            ]
+            if not candidates:
+                displayed.add(hidden_source)
+                reachability[hidden_source] = reachable_nodes(
+                    compressed,
+                    hidden_source,
                 )
-                for parent_id in displayed
-            }
-            base_scores = dict(scores)
-            for hidden_source in sorted(raw_sources - displayed):
-                candidates = [
-                    parent_id
-                    for parent_id in displayed
-                    if hidden_source in reachability[parent_id]
-                ]
-                if not candidates:
-                    displayed.add(hidden_source)
-                    reachability[hidden_source] = reachable_nodes(
-                        compressed,
-                        hidden_source,
-                    )
-                    scores[hidden_source] = _relation_score(
-                        out_counts,
-                        target_id,
-                        hidden_source,
-                    )
-                    base_scores[hidden_source] = scores[hidden_source]
-                    continue
-                parent_id = min(
-                    candidates,
-                    key=lambda item: (-base_scores[item], item),
-                )
-                scores[parent_id] += _relation_score(
+                scores[hidden_source] = _relation_score(
                     out_counts,
                     target_id,
                     hidden_source,
                 )
-            result_scores[target_id] = scores
-    return result, result_scores
+                base_scores[hidden_source] = scores[hidden_source]
+                continue
+            parent_id = min(
+                candidates,
+                key=lambda item: (-base_scores[item], item),
+            )
+            scores[parent_id] += _relation_score(
+                out_counts,
+                target_id,
+                hidden_source,
+            )
+        result_scores[target_id] = scores
+    return compressed, result_scores
 
 
 def _build_section_home_data(
@@ -2080,8 +2057,6 @@ def _reference_counts(
             target_id = resolved.concrete_id
             if target_id == page_id:
                 continue
-            if i18n is not None and resolved.language != page.language:
-                continue
             page_counts[target_id] = page_counts.get(target_id, 0) + 1
         counts[page_id] = page_counts
 
@@ -2093,9 +2068,8 @@ def _reference_contexts_for_target(
     target_id: str,
     pages: dict[str, _Page],
     i18n: Optional[I18nConfig],
-) -> list[str]:
-    contexts: list[str] = []
-    seen: set[str] = set()
+) -> list[tuple[str, tuple[tuple[int, int], ...]]]:
+    spans_by_context: dict[str, list[tuple[int, int]]] = {}
     for reference in source_page.references:
         resolved = _resolve_reference_target(
             reference,
@@ -2106,11 +2080,48 @@ def _reference_contexts_for_target(
         if resolved.concrete_id != target_id:
             continue
         context = reference.context.strip()
-        if not context or context in seen:
+        if not context:
             continue
-        seen.add(context)
-        contexts.append(context)
+        spans = spans_by_context.setdefault(context, [])
+        if (
+            0 <= reference.context_start < reference.context_end
+            <= len(context)
+        ):
+            spans.append(
+                (reference.context_start, reference.context_end)
+            )
+
+    contexts: list[tuple[str, tuple[tuple[int, int], ...]]] = []
+    for context, spans in spans_by_context.items():
+        merged: list[tuple[int, int]] = []
+        for start, end in sorted(spans):
+            if merged and start <= merged[-1][1]:
+                merged[-1] = (
+                    merged[-1][0],
+                    max(merged[-1][1], end),
+                )
+            else:
+                merged.append((start, end))
+        contexts.append((context, tuple(merged)))
     return contexts
+
+
+def _render_inlink_context(
+    context: str,
+    spans: tuple[tuple[int, int], ...],
+) -> str:
+    parts: list[str] = []
+    cursor = 0
+    for start, end in spans:
+        if start < cursor or end <= start:
+            continue
+        parts.append(html.escape(context[cursor:start]))
+        parts.append(
+            f"<strong>{html.escape(context[start:end])}</strong>"
+        )
+        cursor = end
+    parts.append(html.escape(context[cursor:]))
+    return "".join(parts)
 
 
 def _build_inlinks_html(
@@ -2124,7 +2135,14 @@ def _build_inlinks_html(
     source_scores: Optional[dict[str, int]] = None,
 ) -> str:
     entries: list[
-        tuple[float, str, str, str, str, list[str]]
+        tuple[
+            float,
+            str,
+            str,
+            str,
+            str,
+            list[tuple[str, tuple[tuple[int, int], ...]]],
+        ]
     ] = []
 
     for source_id, source in pages.items():
@@ -2178,8 +2196,8 @@ def _build_inlinks_html(
     for entry in entries:
         context_html = "".join(
             f'\n<blockquote class="inlink-context">'
-            f"{html.escape(context)}</blockquote>"
-            for context in entry[5]
+            f"{_render_inlink_context(context, spans)}</blockquote>"
+            for context, spans in entry[5]
         )
         item_parts.append(
             f'<li><a href="{html.escape(entry[4], quote=True)}">'
@@ -2695,7 +2713,6 @@ class SiteGenerator:
             prepared_posts,
             virtual_info,
             out_counts,
-            i18n,
         )
 
         project_configs = ProjectConfigLoader(source_root)

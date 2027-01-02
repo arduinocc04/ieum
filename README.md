@@ -87,7 +87,8 @@ custom intro content for a hybrid page.
   normally, so compression never hides a page or source. When a parent inlink
   represents compressed child inlinks, its displayed relation score sums the
   scores of those represented children. Each displayed inlink also includes
-  the unique source sentence(s) that mention the target.
+  the unique source sentence(s) that mention the target. Cross-language
+  references are included, and the mentioning word is rendered bold.
 - Manual homepages can place generated blocks with
   `<!-- ieum:recent-posts -->`, `<!-- ieum:cover-posts -->`, or
   `<!-- ieum:project-groups -->`; otherwise they are appended automatically.
