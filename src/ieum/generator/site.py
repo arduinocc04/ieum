@@ -1551,6 +1551,25 @@ def _build_section_home_data(
             language
         ] = target_id
 
+    logical_dates: dict[
+        str, tuple[Optional[float], Optional[float]]
+    ] = {}
+    for logical_id, variants in real_variants.items():
+        published_values = [
+            page.published_at
+            for page in variants.values()
+            if page.published_at is not None
+        ]
+        updated_values = [
+            page.updated_at
+            for page in variants.values()
+            if page.updated_at is not None
+        ]
+        logical_dates[logical_id] = (
+            min(published_values) if published_values else None,
+            max(updated_values) if updated_values else None,
+        )
+
     configs_by_logical: dict[str, Any] = {}
 
     def get_project_config(logical_id: str) -> Any:
@@ -1690,7 +1709,7 @@ def _build_section_home_data(
                     homepage.output_dir,
                     page.output_dir,
                 ),
-                published_at=page.published_at,
+                published_at=logical_dates[logical_id][0],
                 language=actual_language,
                 requested_language=requested_language,
                 is_language_fallback=is_fallback,
@@ -1730,26 +1749,25 @@ def _build_section_home_data(
                 return make_real_link(logical_id)
             return make_virtual_link(logical_id)
 
-        recent_pages = sorted(
-            (select_page(logical_id) for logical_id in real_ids),
-            key=lambda page: (
+        recent_ids = sorted(
+            real_ids,
+            key=lambda logical_id: (
                 -(
-                    page.published_at
-                    if page.published_at is not None
+                    logical_dates[logical_id][0]
+                    if logical_dates[logical_id][0] is not None
                     else -1.0
                 ),
                 -(
-                    page.updated_at
-                    if page.updated_at is not None
+                    logical_dates[logical_id][1]
+                    if logical_dates[logical_id][1] is not None
                     else -1.0
                 ),
-                page.logical_id,
-                page.title.casefold(),
+                logical_id,
             ),
         )[:3]
 
         recent = [
-            make_real_link(page.logical_id) for page in recent_pages
+            make_real_link(logical_id) for logical_id in recent_ids
         ]
         cover = [
             make_link(logical_id)
@@ -1766,24 +1784,24 @@ def _build_section_home_data(
                 "uncategorized": [],
             }
             seen_tags: set[str] = set()
-            ordered_projects = sorted(
-                (select_page(logical_id) for logical_id in real_ids),
-                key=lambda page: (
+            ordered_project_ids = sorted(
+                real_ids,
+                key=lambda logical_id: (
                     -(
-                        page.updated_at
-                        if page.updated_at is not None
+                        logical_dates[logical_id][1]
+                        if logical_dates[logical_id][1] is not None
                         else -1.0
                     ),
                     -(
-                        page.published_at
-                        if page.published_at is not None
+                        logical_dates[logical_id][0]
+                        if logical_dates[logical_id][0] is not None
                         else -1.0
                     ),
-                    page.logical_id,
-                    page.title.casefold(),
+                    logical_id,
                 ),
             )
-            for page in ordered_projects:
+            for logical_id in ordered_project_ids:
+                page = select_page(logical_id)
                 project_config = get_project_config(page.logical_id)
                 status = project_config.status if project_config else ""
                 group_key = project_statuses.get(
@@ -1825,8 +1843,8 @@ def _build_section_home_data(
                         "status": group_key,
                         "logical_id": page.logical_id,
                         "page_id": page.page_id,
-                        "published_at": page.published_at,
-                        "updated_at": page.updated_at,
+                        "published_at": logical_dates[page.logical_id][0],
+                        "updated_at": logical_dates[page.logical_id][1],
                         "language": actual_language,
                         "requested_language": requested_language,
                         "is_language_fallback": is_fallback,

@@ -317,6 +317,59 @@ class LanguageFallbackHomepageTests(unittest.TestCase):
                 home_items(en_home, "cover-posts")[0],
             )
 
+    def test_recent_and_cover_order_are_shared_across_language_homes(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project = Path(temp_dir)
+            source = project / "content"
+            output = project / "dist"
+            write_i18n_config(project)
+            write_structure(
+                project,
+                "  blog:\n"
+                "    type: article\n",
+            )
+            for name, ko_time, en_time, body in (
+                ("a", 200, 300, "[[blog/b]]"),
+                ("b", 400, 100, ""),
+                ("c", 300, 200, "[[blog/b]]"),
+                ("d", 500, 500, "[[blog/b]]"),
+            ):
+                write_post(
+                    source,
+                    f"blog/{name}/ko.md",
+                    name.upper(),
+                    body,
+                    mtime=ko_time,
+                )
+                write_post(
+                    source,
+                    f"blog/{name}/en.md",
+                    name.upper(),
+                    body,
+                    mtime=en_time,
+                )
+
+            SiteGenerator.generate(source, output)
+
+            for language in ("ko", "en", "jp"):
+                home = (
+                    output / language / "blog" / "index.html"
+                ).read_text(encoding="utf-8")
+                self.assertEqual(
+                    [
+                        title
+                        for _, title in home_links(home, "recent-posts")
+                    ],
+                    ["D", "A", "C"],
+                )
+                self.assertEqual(
+                    [
+                        title
+                        for _, title in home_links(home, "cover-posts")
+                    ],
+                    ["B"],
+                )
+
     def test_project_homepages_include_fallback_projects(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             project = Path(temp_dir)
