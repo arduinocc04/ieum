@@ -397,37 +397,47 @@ class I18nReferenceTests(unittest.TestCase):
 
             ko_source = read_page(output, "ko/blog/source")
             self.assertIn(
-                '<a href="../target/index.html">타깃</a>', ko_source
-            )
-            self.assertIn(
-                '<a href="../default-only/index.html">기본 언어</a>',
+                '<a href="../target/index.html" '
+                'class="mention mention-multi-inlink">타깃</a>',
                 ko_source,
             )
             self.assertIn(
-                '<a href="../../../en/blog/target/index.html">Target</a>',
+                '<a href="../default-only/index.html" '
+                'class="mention mention-multi-inlink">기본 언어</a>',
                 ko_source,
             )
             self.assertIn(
-                '<a href="../missing/index.html">blog/missing</a>',
+                '<a href="../../../en/blog/target/index.html" '
+                'class="mention mention-multi-inlink">Target</a>',
                 ko_source,
             )
             self.assertIn(
-                '<a href="../../../en/blog/missing/index.html">'
+                '<a href="../missing/index.html" '
+                'class="mention mention-single-inlink">blog/missing</a>',
+                ko_source,
+            )
+            self.assertIn(
+                '<a href="../../../en/blog/missing/index.html" '
+                'class="mention mention-single-inlink">'
                 "blog/missing</a>",
                 ko_source,
             )
 
             en_source = read_page(output, "en/blog/source")
             self.assertIn(
-                '<a href="../target/index.html">Target</a>', en_source
+                '<a href="../target/index.html" '
+                'class="mention mention-multi-inlink">Target</a>',
+                en_source,
             )
             self.assertIn(
-                '<a href="../../../ko/blog/default-only/index.html">'
+                '<a href="../../../ko/blog/default-only/index.html" '
+                'class="mention mention-multi-inlink">'
                 "기본 언어</a>",
                 en_source,
             )
             self.assertIn(
-                '<a href="../../../ko/blog/target/index.html">타깃</a>',
+                '<a href="../../../ko/blog/target/index.html" '
+                'class="mention mention-multi-inlink">타깃</a>',
                 en_source,
             )
 
@@ -485,7 +495,8 @@ class I18nReferenceTests(unittest.TestCase):
 
             ko_source = read_page(output, "ko/blog/ko-source")
             self.assertIn(
-                '<a href="../../../en/blog/target/index.html">Target</a>',
+                '<a href="../../../en/blog/target/index.html" '
+                'class="mention mention-multi-inlink">Target</a>',
                 ko_source,
             )
 
@@ -602,7 +613,8 @@ class I18nLatexIntegrationTests(unittest.TestCase):
 
             host_page = read_page(output, "ko/blog/host")
             self.assertIn(
-                '<a href="../../projects/app/index.html">'
+                '<a href="../../projects/app/index.html" '
+                'class="mention mention-single-inlink">'
                 "앱 프로젝트</a>",
                 host_page,
             )

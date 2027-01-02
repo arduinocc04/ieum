@@ -184,7 +184,8 @@ class AliasConfigTests(unittest.TestCase):
                 output / "ko" / "blog" / "index.html"
             ).read_text(encoding="utf-8")
             self.assertIn(
-                'href="../pretty/index.html">예뻐</a>',
+                'href="../pretty/index.html" '
+                'class="mention mention-single-inlink">예뻐</a>',
                 source_html,
             )
             virtual_html = (

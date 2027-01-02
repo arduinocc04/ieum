@@ -2533,6 +2533,16 @@ def _reference_counts(
     return counts
 
 
+def _inlink_page_counts(
+    out_counts: dict[str, dict[str, int]],
+) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for target_counts in out_counts.values():
+        for target_id in target_counts:
+            counts[target_id] = counts.get(target_id, 0) + 1
+    return counts
+
+
 def _reference_contexts_for_target(
     source_page: _Page,
     target_id: str,
@@ -2720,6 +2730,7 @@ def _resolve_reference_for_host(
     i18n: Optional[I18nConfig],
     virtual_titles: dict[str, str],
     alias_config: Optional[AliasConfig] = None,
+    inlink_counts: Optional[dict[str, int]] = None,
 ) -> str:
     reference = stored.reference
     if reference.kind == "embed":
@@ -2764,8 +2775,15 @@ def _resolve_reference_for_host(
         label = target_page.title
     else:
         label = virtual_titles.get(target_id, resolved.logical_id)
+    inlink_count = (inlink_counts or {}).get(target_id, 0)
+    mention_classes = ["mention"]
+    if inlink_count == 1:
+        mention_classes.append("mention-single-inlink")
+    elif inlink_count > 1:
+        mention_classes.append("mention-multi-inlink")
+    class_attribute = ' class="' + " ".join(mention_classes) + '"'
     return (
-        f'<a href="{html.escape(href, quote=True)}">'
+        f'<a href="{html.escape(href, quote=True)}"{class_attribute}>'
         f"{html.escape(label)}</a>"
     )
 
@@ -3417,6 +3435,7 @@ class SiteGenerator:
                 ],
             }
 
+        inlink_counts = _inlink_page_counts(out_counts)
         resolved_content: dict[str, str] = {}
         for page in prepared_posts:
             expanded = _expand_embeds_for_page(
@@ -3435,6 +3454,7 @@ class SiteGenerator:
                     i18n,
                     virtual_titles,
                     alias_config,
+                    inlink_counts=inlink_counts,
                 ),
                 lambda stored, host=page: _resolve_url_for_host(
                     stored, host, pages

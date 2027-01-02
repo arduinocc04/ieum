@@ -168,15 +168,20 @@ class LinkGenerationTests(unittest.TestCase):
 
             source_html = read_page(output, "blog/source")
             self.assertIn(
-                '<a href="../target/index.html">Target &lt;Title&gt;</a>',
+                '<a href="../target/index.html" '
+                'class="mention mention-single-inlink">'
+                "Target &lt;Title&gt;</a>",
                 source_html,
             )
             self.assertIn(
-                '<a href="../target/index.html">Custom &amp; Label</a>',
+                '<a href="../target/index.html" '
+                'class="mention mention-single-inlink">'
+                "Custom &amp; Label</a>",
                 source_html,
             )
             self.assertIn(
-                '<a href="../target/index.html#details">'
+                '<a href="../target/index.html#details" '
+                'class="mention mention-single-inlink">'
                 "Target &lt;Title&gt;</a>",
                 source_html,
             )
@@ -214,11 +219,68 @@ class LinkGenerationTests(unittest.TestCase):
 
             source_html = read_page(output, "blog/source")
             self.assertIn(
-                '<a href="../target/index.html#child">Target</a>',
+                '<a href="../target/index.html#child" '
+                'class="mention mention-single-inlink">Target</a>',
                 source_html,
             )
             self.assertIn(
-                '<a href="../target/index.html">Fallback</a>',
+                '<a href="../target/index.html" '
+                'class="mention mention-single-inlink">Fallback</a>',
+                source_html,
+            )
+
+    def test_mention_links_mark_single_and_multiple_inlinks(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source"
+            output = root / "output"
+
+            write_markdown(
+                source,
+                "blog/source.md",
+                "Source",
+                "[[blog/single]] [[blog/single|again]] "
+                "[[blog/multi]] [external](https://example.com).",
+            )
+            write_markdown(
+                source,
+                "blog/single.md",
+                "Single",
+                "Only referenced from the source page.",
+            )
+            write_markdown(
+                source,
+                "blog/multi.md",
+                "Multi",
+                "Referenced from multiple pages.",
+            )
+            write_markdown(
+                source,
+                "blog/other.md",
+                "Other",
+                "[[blog/multi]]",
+            )
+
+            SiteGenerator.generate(source, output)
+
+            source_html = read_page(output, "blog/source")
+            self.assertIn(
+                '<a href="../single/index.html" '
+                'class="mention mention-single-inlink">Single</a>',
+                source_html,
+            )
+            self.assertIn(
+                '<a href="../single/index.html" '
+                'class="mention mention-single-inlink">again</a>',
+                source_html,
+            )
+            self.assertIn(
+                '<a href="../multi/index.html" '
+                'class="mention mention-multi-inlink">Multi</a>',
+                source_html,
+            )
+            self.assertIn(
+                '<a href="https://example.com">external</a>',
                 source_html,
             )
 
@@ -386,7 +448,8 @@ class EmbedGenerationTests(unittest.TestCase):
             self.assertNotIn("Custom Heading", anchor_html)
 
             self.assertIn(
-                '<a href="../t/index.html#chosen">Target</a>',
+                '<a href="../t/index.html#chosen" '
+                'class="mention mention-multi-inlink">Target</a>',
                 read_page(output, "link"),
             )
 
@@ -430,7 +493,8 @@ class EmbedGenerationTests(unittest.TestCase):
             self.assertNotIn("<h1>Target Title</h1>", host_html)
             self.assertNotIn('class="inlinks"', host_html)
             self.assertIn(
-                '<a href="../../blog/other/index.html">Other</a>',
+                '<a href="../../blog/other/index.html" '
+                'class="mention mention-single-inlink">Other</a>',
                 host_html,
             )
             self.assertIn(
@@ -486,15 +550,20 @@ class MissingTargetAndCycleTests(unittest.TestCase):
 
             source_html = read_page(output, "blog/source")
             self.assertIn(
-                '<a href="../missing/index.html">blog/missing</a>',
+                '<a href="../missing/index.html" '
+                'class="mention mention-single-inlink">'
+                "blog/missing</a>",
                 source_html,
             )
             self.assertIn(
-                '<a href="../missing/index.html">Custom Missing</a>',
+                '<a href="../missing/index.html" '
+                'class="mention mention-single-inlink">'
+                "Custom Missing</a>",
                 source_html,
             )
             self.assertIn(
-                '<a href="../target/index.html">Target</a>',
+                '<a href="../target/index.html" '
+                'class="mention mention-single-inlink">Target</a>',
                 source_html,
             )
             self.assertNotIn("Real target body.", source_html)
@@ -602,17 +671,21 @@ class LatexLinkIntegrationTests(unittest.TestCase):
             )
             consumer_html = read_page(output, "blog/consumer")
             self.assertIn(
-                '<a href="../../projects/app/index.html">App Project</a>',
+                '<a href="../../projects/app/index.html" '
+                'class="mention mention-single-inlink">'
+                "App Project</a>",
                 consumer_html,
             )
             self.assertIn(
-                '<a href="../../projects/app/index.html#intro">'
+                '<a href="../../projects/app/index.html#intro" '
+                'class="mention mention-single-inlink">'
                 "Label link</a>",
                 consumer_html,
             )
             self.assertRegex(
                 consumer_html,
-                r'<a href="\.\./\.\./projects/app/index\.html#autosec-\d+">'
+                r'<a href="\.\./\.\./projects/app/index\.html#autosec-\d+" '
+                r'class="mention mention-single-inlink">'
                 r"Heading link</a>",
             )
             self.assertIn("Hello from LaTeX target.", consumer_html)
