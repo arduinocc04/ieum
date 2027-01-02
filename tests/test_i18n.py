@@ -79,7 +79,7 @@ def inlink_titles(page_html: str) -> list[str]:
     return [
         html.unescape(title)
         for title in re.findall(
-            r'<li><a href="[^"]+">([^<]+)</a></li>', section
+            r'<li><a href="[^"]+">([^<]+)</a>', section
         )
     ]
 

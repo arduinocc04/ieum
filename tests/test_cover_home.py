@@ -46,7 +46,7 @@ def section_links(page_html: str, css_class: str) -> list[tuple[str, str]]:
     return [
         (html.unescape(label), href)
         for href, label in re.findall(
-            r'<li><a href="([^"]+)">([^<]+)</a></li>',
+            r'<li><a href="([^"]+)">([^<]+)</a>',
             section,
         )
     ]

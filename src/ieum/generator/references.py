@@ -4,7 +4,7 @@ import html
 import posixpath
 import re
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Literal, Optional
 
@@ -30,6 +30,9 @@ _URL_ATTR_PATTERN = re.compile(
 )
 _HTML_TAG_PATTERN = re.compile(r"<[^>]+>", re.DOTALL)
 _URL_SCHEME_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+_SENTENCE_BOUNDARY_PATTERN = re.compile(
+    r"(?:[.!?。！？]+[\"'”’)\]]*(?:\s+|$)|(?:\r?\n)+)"
+)
 
 
 @dataclass(frozen=True)
@@ -39,6 +42,7 @@ class Reference:
     headings: tuple[HeadingSegment, ...] = ()
     cutoff: CutoffMode = "low"
     label: str = ""
+    context: str = field(default="", compare=False)
 
 
 @dataclass(frozen=True)
@@ -254,6 +258,85 @@ def _wiki_block_rule(state: Any) -> None:
         index += 1
 
 
+def _sentence_ranges(text: str) -> list[tuple[int, int]]:
+    ranges: list[tuple[int, int]] = []
+    start = 0
+    for match in _SENTENCE_BOUNDARY_PATTERN.finditer(text):
+        end = match.end()
+        if end <= start:
+            continue
+        ranges.append((start, end))
+        start = end
+    if start < len(text):
+        ranges.append((start, len(text)))
+    return ranges or [(0, len(text))]
+
+
+def _attach_reference_contexts(tokens: list[Any]) -> None:
+    for token in tokens:
+        children = token.children
+        if not children:
+            continue
+
+        pieces: list[str] = []
+        length = 0
+        mentions: list[tuple[int, int, Any]] = []
+        for child in children:
+            child_type = child.type
+            if child_type in {
+                "text",
+                "code_inline",
+                "math_inline",
+                "math_block",
+                "escape",
+            }:
+                piece = child.content or ""
+            elif child_type in {"softbreak", "hardbreak"}:
+                piece = " "
+            elif child_type == "html_inline":
+                piece = html.unescape(
+                    re.sub(r"<[^>]*>", "", child.content or "")
+                )
+            elif child_type == "image":
+                piece = child.content or ""
+            elif child_type == "youtube_embed":
+                piece = child.content or ""
+            elif child_type in {"wiki_link", "wiki_embed"}:
+                reference = child.meta.get("reference")
+                if reference is None:
+                    piece = child.content or ""
+                else:
+                    piece = reference.label or reference.target
+                    mentions.append(
+                        (length, length + len(piece), child)
+                    )
+            else:
+                piece = ""
+            pieces.append(piece)
+            length += len(piece)
+
+        if not mentions:
+            continue
+
+        plain_text = "".join(pieces)
+        ranges = _sentence_ranges(plain_text)
+        for start, end, child in mentions:
+            sentence = ""
+            for range_start, range_end in ranges:
+                if range_start <= start < range_end:
+                    sentence = " ".join(
+                        plain_text[range_start:range_end].split()
+                    )
+                    break
+            if not sentence:
+                continue
+            reference = child.meta["reference"]
+            child.meta["reference"] = replace(
+                reference,
+                context=sentence,
+            )
+
+
 def _youtube_rule(state: Any) -> None:
     for token in state.tokens:
         children = token.children
@@ -357,6 +440,7 @@ def parse_markdown_with_references(
     md: MarkdownIt, source: str
 ) -> tuple[list[Any], list[Reference]]:
     tokens = md.parse(source, {})
+    _attach_reference_contexts(tokens)
     return tokens, collect_markdown_references(tokens)
 
 

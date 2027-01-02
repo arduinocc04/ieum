@@ -2088,6 +2088,31 @@ def _reference_counts(
     return counts
 
 
+def _reference_contexts_for_target(
+    source_page: _Page,
+    target_id: str,
+    pages: dict[str, _Page],
+    i18n: Optional[I18nConfig],
+) -> list[str]:
+    contexts: list[str] = []
+    seen: set[str] = set()
+    for reference in source_page.references:
+        resolved = _resolve_reference_target(
+            reference,
+            source_page,
+            pages,
+            i18n,
+        )
+        if resolved.concrete_id != target_id:
+            continue
+        context = reference.context.strip()
+        if not context or context in seen:
+            continue
+        seen.add(context)
+        contexts.append(context)
+    return contexts
+
+
 def _build_inlinks_html(
     target_id: str,
     target_output_dir: Path,
@@ -2098,7 +2123,9 @@ def _build_inlinks_html(
     source_ids: Optional[set[str]] = None,
     source_scores: Optional[dict[str, int]] = None,
 ) -> str:
-    entries: list[tuple[float, str, str, str, str]] = []
+    entries: list[
+        tuple[float, str, str, str, str, list[str]]
+    ] = []
 
     for source_id, source in pages.items():
         if source_ids is not None and source_id not in source_ids:
@@ -2121,6 +2148,12 @@ def _build_inlinks_html(
 
         title = source.title
         href = relative_page_url(target_output_dir, source.output_dir)
+        contexts = _reference_contexts_for_target(
+            source,
+            target_id,
+            pages,
+            i18n,
+        )
         entries.append(
             (
                 -float(relation_score),
@@ -2128,6 +2161,7 @@ def _build_inlinks_html(
                 source_id,
                 title,
                 href,
+                contexts,
             )
         )
 
@@ -2140,11 +2174,18 @@ def _build_inlinks_html(
         if i18n is not None
         else "Inlinks"
     )
-    items = "\n".join(
-        f'<li><a href="{html.escape(entry[4], quote=True)}">'
-        f"{html.escape(entry[3])}</a></li>"
-        for entry in entries
-    )
+    item_parts: list[str] = []
+    for entry in entries:
+        context_html = "".join(
+            f'\n<blockquote class="inlink-context">'
+            f"{html.escape(context)}</blockquote>"
+            for context in entry[5]
+        )
+        item_parts.append(
+            f'<li><a href="{html.escape(entry[4], quote=True)}">'
+            f"{html.escape(entry[3])}</a>{context_html}</li>"
+        )
+    items = "\n".join(item_parts)
     return (
         "<hr>\n"
         '<section class="inlinks">\n'

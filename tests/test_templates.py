@@ -133,7 +133,12 @@ class TemplateGenerationTests(unittest.TestCase):
             )
             self.assertIn(
                 '<a href="../../projects/other/index.html">'
-                "Other Project</a></li>",
+                "Other Project</a>",
+                blog_html,
+            )
+            self.assertIn(
+                '<blockquote class="inlink-context">'
+                "blog/post</blockquote>",
                 blog_html,
             )
             self.assertNotIn("ROOT_TEMPLATES_MUST_NOT_BE_USED", blog_html)

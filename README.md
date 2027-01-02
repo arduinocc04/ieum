@@ -86,7 +86,8 @@ custom intro content for a hybrid page.
   preserving transitive reachability. Virtual pages and cycles participate
   normally, so compression never hides a page or source. When a parent inlink
   represents compressed child inlinks, its displayed relation score sums the
-  scores of those represented children.
+  scores of those represented children. Each displayed inlink also includes
+  the unique source sentence(s) that mention the target.
 - Manual homepages can place generated blocks with
   `<!-- ieum:recent-posts -->`, `<!-- ieum:cover-posts -->`, or
   `<!-- ieum:project-groups -->`; otherwise they are appended automatically.
